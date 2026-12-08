@@ -140,6 +140,32 @@ export interface PlaceDetails {
   resolved: boolean;
   /** true on every payload produced by the mock provider. */
   mock?: true;
+  /** Where the data came from. */
+  source?: 'osm' | 'google' | 'mock';
+  website?: string;
+  phone?: string;
+  /** Wikidata item id, e.g. "Q12506". */
+  wikidata?: string;
+  /** OSM-style "lang:Article title". */
+  wikipedia?: string;
+  /** Wikimedia Commons file ("File:X.jpg") or category ("Category:X") named by the OSM tags. */
+  commons?: string;
+  /** Attribution pages (Commons file pages), parallel to `photos`. */
+  photoCredits?: string[];
+  /** Upper case ISO 3166-1 alpha-2, when the provider knows it. */
+  countryCode?: string;
+  /** 0..100 notability heuristic from public tags (NOT a rating). Providers without ratings only. */
+  popularity?: number;
+  /** 0..1 confidence that the matched object is the requested place. */
+  matchConfidence?: number;
+}
+
+/** What a places provider can actually supply; the UI hides controls for missing capabilities. */
+export interface PlacesCapabilities {
+  ratings: boolean;
+  price: boolean;
+  popularTimes: boolean;
+  photos: boolean;
 }
 
 /** POST /api/places/details */

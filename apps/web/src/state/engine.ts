@@ -1,4 +1,4 @@
-import { createFx, createWeather, OsrmRouting } from '@detour/providers';
+import { createFx, createWeather, FallbackRouting, OsrmRouting, ValhallaRouting } from '@detour/providers';
 import { createTripEngine, SessionCache, type TripEngine } from '../engine';
 
 /** Latest FX rates by base currency (units of X per 1 base), filled once per session. */
@@ -10,7 +10,7 @@ function createDefaultEngine(): TripEngine {
   const fx = createFx({ cache });
   const memo = new Map<string, ReturnType<typeof fx.rates>>();
   return createTripEngine({
-    routing: new OsrmRouting(),
+    routing: new FallbackRouting([new OsrmRouting(), new ValhallaRouting()], { names: ['osrm', 'valhalla'] }),
     weather: createWeather({ cache }),
     fx: {
       // once per session and currency, success or failure

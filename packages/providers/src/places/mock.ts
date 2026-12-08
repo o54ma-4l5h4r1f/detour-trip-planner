@@ -188,6 +188,7 @@ const M_PER_DEG = 111320;
 
 export class MockPlacesProvider implements PlacesProvider {
   readonly mock = true;
+  readonly capabilities = { ratings: true, price: true, popularTimes: true, photos: true } as const;
 
   async details(ref: PlaceRef): Promise<PlaceDetails | null> {
     const hasCoords = typeof ref.lat === 'number' && typeof ref.lng === 'number';
@@ -243,6 +244,10 @@ export class MockPlacesProvider implements PlacesProvider {
   }
 
   /** Inline `data:image/svg+xml` URL, usable directly as <img src>. */
+  photoUrl(ref: string, maxWidth: number): string {
+    return this.photoDataUrl(ref, maxWidth);
+  }
+
   photoDataUrl(ref: string, maxWidth: number): string {
     return mockPhotoDataUrl(ref, maxWidth);
   }

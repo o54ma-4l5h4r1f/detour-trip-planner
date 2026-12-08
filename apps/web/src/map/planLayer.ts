@@ -54,6 +54,9 @@ export class PlanLayer {
   private rings = L.layerGroup();
   private routes = L.layerGroup();
   private pins = L.layerGroup();
+  /** Place pins by id, for the list-hover highlight. */
+  private markers = new Map<string, L.Marker>();
+  private hotId: string | null = null;
   private data: PlanLayerData | null = null;
   private abort: AbortController | null = null;
   private loadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -88,8 +91,15 @@ export class PlanLayer {
     this.rings.clearLayers();
     this.routes.clearLayers();
     this.pins.clearLayers();
+    this.markers.clear();
     this.lines = 0;
     this.realLegs = 0;
+  }
+
+  /** Scale up the pin of a place hovered/focused in the list (the `.hot` state of the prototype). */
+  setHot(id: string | null): void {
+    this.hotId = id;
+    for (const [mid, m] of this.markers) m.getElement()?.classList.toggle('hot', mid === id);
   }
 
   update(data: PlanLayerData): void {
@@ -166,6 +176,7 @@ export class PlanLayer {
 
   private drawPins(): void {
     this.pins.clearLayers();
+    this.markers.clear();
     const d = this.data;
     if (!d) return;
     const byId = new Map(d.places.map((p) => [p.id, p]));
@@ -174,6 +185,7 @@ export class PlanLayer {
       const m = L.marker([p.coords.lat, p.coords.lng], { icon: divIcon(html, size), zIndexOffset: z, keyboard: true, title: p.name });
       m.on('click', () => this.handlers.onPlace(p));
       m.addTo(this.pins);
+      this.markers.set(p.id, m);
     };
     d.plan.assignments.forEach((a, day) => {
       const dim = typeof d.view === 'number' && d.view !== day;
@@ -206,6 +218,7 @@ export class PlanLayer {
       });
       m.addTo(this.pins);
     });
+    this.setHot(this.hotId);
   }
 
   /** Fetch real geometry (visible day first) and swap it in, without refitting the map. */

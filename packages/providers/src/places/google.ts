@@ -226,6 +226,7 @@ export interface GoogleOptions extends ProviderDeps {
 
 export class GooglePlacesProvider implements PlacesProvider {
   readonly mock = false;
+  readonly capabilities = { ratings: true, price: true, popularTimes: false, photos: true } as const;
 
   private f: typeof fetch;
   private cache: KeyValueCache;

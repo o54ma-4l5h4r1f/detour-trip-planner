@@ -5,6 +5,7 @@ import { ImportScreen } from './screens/ImportScreen';
 import { ExploreScreen } from './screens/ExploreScreen';
 import { PlaceholderScreen } from './screens/PlaceholderScreen';
 import { SetupScreen } from './screens/SetupScreen';
+import { PlanScreen } from './screens/plan/PlanScreen';
 import { PickBar } from './components/PickBar';
 import { selectScope } from './state/selectors';
 import { STEPS, useStore, type Step } from './state/store';
@@ -62,7 +63,8 @@ export function App() {
       {effective === 'import' && <ImportScreen />}
       {effective === 'explore' && <ExploreScreen />}
       {effective === 'setup' && <SetupScreen />}
-      {(effective === 'discover' || effective === 'plan') && <PlaceholderScreen step={effective} />}
+      {effective === 'discover' && <PlaceholderScreen step={effective} />}
+      {effective === 'plan' && <PlanScreen />}
     </>
   );
 }

@@ -196,6 +196,11 @@ export function MapView() {
     });
   }, [planning, plan, stays, settings.walkLimitMin, planView, pinMode, theme, places]);
 
+  // list hover/focus highlights the pin of the plan
+  useEffect(() => {
+    planLayer.current?.setHot(planning ? hotId : null);
+  }, [planning, hotId]);
+
   // fit the plan (on entering a step or switching day view, not on every re-plan)
   const hasPlan = !!plan;
   useEffect(() => {
@@ -211,7 +216,7 @@ export function MapView() {
       }
       if (!pts.length) return;
       const board = st.step === 'plan' && st.planView === 'board';
-      const boardH = document.getElementById('board')?.offsetHeight || innerHeight * 0.58;
+      const boardH = document.getElementById('board')?.offsetHeight || Math.max(innerHeight * 0.58, Math.min(480, innerHeight - 92));
       map.flyToBounds(pts, {
         paddingTopLeft: board ? [60, 90] : [panelPad(), 100],
         paddingBottomRight: board ? [60, boardH + 30] : [70, 60],
@@ -299,7 +304,12 @@ export function MapView() {
     const pl = useStore.getState().places.find((p) => p.id === focusPlace.id);
     if (!pl?.coords) return;
     showPopupRef.current(pl);
-    map.flyTo([pl.coords.lat, pl.coords.lng], Math.max(map.getZoom(), 15), { duration: 0.6 });
+    const zoom = Math.max(map.getZoom(), 15);
+    // with the planning board open, centre the pin in the strip of map above it
+    const boardH = document.getElementById('board')?.offsetHeight ?? 0;
+    const at = L.latLng(pl.coords.lat, pl.coords.lng);
+    const target = boardH ? map.unproject(map.project(at, zoom).add([0, boardH / 2]), zoom) : at;
+    map.flyTo(target, zoom, { duration: 0.6 });
   }, [focusPlace]);
 
   useEffect(() => {

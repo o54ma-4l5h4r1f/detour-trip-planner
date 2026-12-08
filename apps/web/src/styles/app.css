@@ -38,3 +38,31 @@
 .tog:focus-visible,.seg button:focus-visible,.stepper button:focus-visible{outline-offset:2px}
 .stayc .link[aria-pressed=true]{text-decoration:underline}
 label.lbl{cursor:pointer}
+
+/* board */
+.ict.ph{overflow:hidden}
+.ict.ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.bc .ict select{z-index:1}
+.cols:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.bq button:disabled{opacity:.35;cursor:default}
+.bq button:focus-visible,.bq select:focus-visible,.cb:focus-visible,.bc .pn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bc .ict:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+
+/* plan */
+.sr{grid-template-columns:16px 16px 1fr auto auto}
+.sr:focus-visible,.stop:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.stop:focus-visible{outline-offset:2px}
+.sr .mv,.mvg select{height:24px;border-radius:7px;background:var(--soft);border:0;font-weight:600;font-size:12px;color:var(--ink);cursor:pointer}
+.sr .mv{width:0;height:18px;padding:0;opacity:0;margin:-2px 0 -2px -8px;overflow:hidden}
+.sr:hover .mv,.sr:focus-within .mv,.sr .mv:focus{width:auto;height:20px;padding:0 6px;opacity:1;margin:-1px 0}
+.sr:focus-visible{border-radius:8px}
+.mvg{display:flex;gap:6px;align-items:center;margin-top:6px}
+.mvg button{height:24px;min-width:24px;border-radius:7px;background:var(--soft);border:0;font-weight:600;font-size:12px;padding:0 7px;color:var(--ink)}
+.mvg button:hover:not(:disabled){background:var(--line)}
+.mvg button:disabled{opacity:.35;cursor:default}
+.mvg select{padding:0 6px;max-width:130px}
+.mvg button:focus-visible,.mvg select:focus-visible,.mini button:focus-visible,.stop .star:focus-visible,.stop .pn:focus-visible,.sr .mv:focus-visible,.tab:focus-visible,.dh:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.dh:focus-visible{outline-offset:-2px}
+.day.over{outline:2px dashed var(--accent);outline-offset:2px}
+.stop.ins,.sr.ins{border-radius:6px}
+.pfoot[role=group] .mute{min-width:0}

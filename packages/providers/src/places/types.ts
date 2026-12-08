@@ -1,7 +1,7 @@
 import type { Category, WeeklyHours } from '@detour/shared';
-import type { PlaceDetails, PlaceRef } from '@detour/shared/src/api';
+import type { PlaceDetails, PlaceRef, PlacesCapabilities } from '@detour/shared/src/api';
 
-export type { PlaceDetails, PlaceRef };
+export type { PlaceDetails, PlaceRef, PlacesCapabilities };
 
 export interface NearbyQuery {
   lat: number;
@@ -18,11 +18,15 @@ export interface NearbyQuery {
 export interface PlacesProvider {
   /** True for providers that fabricate data. */
   readonly mock: boolean;
+  /** Which data the provider can supply (ratings, price, ...). The UI hides controls for missing ones. */
+  readonly capabilities: PlacesCapabilities;
   details(ref: PlaceRef): Promise<PlaceDetails | null>;
   nearby(q: NearbyQuery): Promise<PlaceDetails[]>;
   photo(ref: string, maxWidth: number): Promise<Response>;
   /** Providers that can render photos locally return an inline data URL (static sites need no photo endpoint). */
   photoDataUrl?(ref: string, maxWidth: number): string;
+  /** Directly loadable image URL for a `photos[]` entry at the requested width (mock: data URL). */
+  photoUrl?(ref: string, maxWidth: number): string;
 }
 
 export const INDOOR_CATEGORIES: ReadonlySet<Category> = new Set([

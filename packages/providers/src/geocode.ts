@@ -16,7 +16,8 @@ export const setGeocodeSpacing = (ms: number): void => {
   lastAt = 0;
 };
 
-function throttled<T>(fn: () => Promise<T>): Promise<T> {
+/** Shared Nominatim queue (>= 1.1 s between requests); every Nominatim call must go through it. */
+export function throttled<T>(fn: () => Promise<T>): Promise<T> {
   const run = chain.then(async () => {
     const wait = lastAt + spacingMs - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));

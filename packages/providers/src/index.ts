@@ -53,3 +53,25 @@ export {
 export { MAX_MATRIX_NODES, MAX_ROUTE_POINTS, type RouteResult, type RoutingNode, type RoutingProvider } from './routing/types';
 export { ORS_BASE, OrsRouting, type OrsOptions } from './routing/ors';
 export { OSRM_CAR, OSRM_FOOT, OsrmRouting, type OsrmOptions } from './routing/osrm';
+export {
+  decodePolyline,
+  VALHALLA_BASE,
+  VALHALLA_MAX_PAIRS,
+  ValhallaRouting,
+  type ValhallaOptions,
+} from './routing/valhalla';
+export { FallbackRouting, type FallbackOptions } from './routing/fallbackRouting';
+export { OsmPlacesProvider, OSM_CAPABILITIES, popularityFromTags, type BatchOptions, type OsmOptions } from './osm/OsmPlacesProvider';
+export {
+  isIndoor as osmIsIndoor,
+  overpassFilters,
+  priceLevelFromTags,
+  tagsToCategory,
+  typicalVisitMinutes,
+  CATEGORY_SELECTORS,
+} from './osm/tags';
+export { parseOpeningHours } from './osm/openingHours';
+export { OverpassClient, OVERPASS_MIRRORS, type OverpassOptions } from './osm/overpass';
+export { bestNameScore, nameSimilarity, pickBest } from './osm/match';
+export { commonsFileUrl, resizePhotoUrl } from './osm/photos';
+export type { PlacesCapabilities } from './places/types';
