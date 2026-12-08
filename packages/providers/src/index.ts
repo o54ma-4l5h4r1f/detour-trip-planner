@@ -75,3 +75,25 @@ export { OverpassClient, OVERPASS_MIRRORS, type OverpassOptions } from './osm/ov
 export { bestNameScore, nameSimilarity, pickBest } from './osm/match';
 export { commonsFileUrl, resizePhotoUrl } from './osm/photos';
 export type { PlacesCapabilities } from './places/types';
+export {
+  CompositePlacesProvider,
+  DEFAULT_BUDGET_MS,
+  mergePlaces,
+  OVERPASS_GROUPS,
+  SOURCE_IDS,
+  type CompositeOptions,
+  type SourceContext,
+  type SourceId,
+  type SourceInput,
+  type SourceRunner,
+  type SourceState,
+  type SourceStatus,
+  type StreamHandlers,
+  type StreamResult,
+  type StreamView,
+} from './places/composite';
+export { pickClass, pickFromDescription, tagsFromClassLabel, CLASS_TABLE } from './wiki/classes';
+export { popularityFromSitelinks } from './wiki/popularity';
+export { buildSparql, parseSparql, tiersFor, wikidataNearby, type WikidataResult } from './wiki/wikidataNearby';
+export { geoSearchUrl, parseGeoSearch, wikipediaNearby } from './wiki/wikipediaNearby';
+export { KEYWORDS as NOMINATIM_KEYWORDS, MAX_NOMINATIM_REQUESTS, nominatimNearby, placeFromHit, popularityFromImportance, viewbox } from './wiki/nominatimNearby';

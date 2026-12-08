@@ -5,6 +5,8 @@ export interface PopupHandlers {
   onMustSee(id: string): void;
   onCategory(id: string, c: Category): void;
   onStay(id: string): void;
+  /** Places located by name only: "Not right - remove from map". */
+  onUnlocate?(id: string): void;
   /** Planning steps: the "Day N / Not planned" select. `current` is 0-based, -1 when not planned. */
   moveTo?: { days: number; current: number; onMove(id: string, day: number): void };
 }
@@ -78,5 +80,17 @@ export function buildPopup(p: Place, isStay: boolean, h: PopupHandlers): HTMLEle
   a.rel = 'noopener';
   acts.appendChild(a);
   root.appendChild(acts);
+
+  if (p.coordsSource === 'lookup') {
+    const loc = el('div', 'loc');
+    loc.appendChild(el('span', undefined, 'Located by name — check it’s the right place.'));
+    if (h.onUnlocate) {
+      const no = el('button', undefined, 'Not right — remove from map');
+      no.type = 'button';
+      no.addEventListener('click', () => h.onUnlocate?.(p.id));
+      loc.appendChild(no);
+    }
+    root.appendChild(loc);
+  }
   return root;
 }

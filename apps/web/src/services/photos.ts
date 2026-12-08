@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { MockPlacesProvider, type PlacesProvider } from '@detour/providers';
+import type { PlacesProvider } from '@detour/providers';
 import type { Place } from '@detour/shared';
+import { getPlaces } from './places';
 
 export interface PlacePhoto {
   /** Directly loadable image URL. */
@@ -11,12 +12,9 @@ export interface PlacePhoto {
 
 let provider: PlacesProvider | null = null;
 
-/**
- * THE one place where the photo provider is chosen. To use real photos swap the line below, e.g.
- * `provider ??= new OsmPlacesProvider()` (Wikimedia Commons). Everything else goes through this.
- */
+/** The photo provider: the app's places provider (services/places.ts) unless a test injected another. */
 export function getPlacesProvider(): PlacesProvider {
-  return (provider ??= new MockPlacesProvider());
+  return provider ?? getPlaces();
 }
 
 /** Tests: inject a provider (null = back to the default). Also resets the shared photo cache. */

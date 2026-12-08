@@ -35,6 +35,14 @@ function Row({ p }: { p: Place }) {
         <div className="pn">{p.name}</div>
         <div className="ps">
           {CATEGORY_LABEL[p.category]} · {p.city ?? '—'} · {regionName(p.countryCode ?? '')}
+          {p.coordsSource === 'lookup' && (
+            <>
+              {' '}
+              <span className="tag w" title="Found by name: check it is the right place">
+                found by name
+              </span>
+            </>
+          )}
         </div>
       </div>
       <button

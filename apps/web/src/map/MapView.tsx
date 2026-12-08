@@ -13,6 +13,7 @@ import { buildPopup } from './popup';
 import { PlanLayer, planFitPoints } from './planLayer';
 import { getEngine } from '../state/engine';
 import { planDayOf } from '../state/tripSelectors';
+import { setMap } from './mapRegistry';
 
 declare global {
   interface Window {
@@ -65,6 +66,7 @@ export function MapView() {
         onMustSee: st.toggleMustSee,
         onCategory: st.setCategory,
         onStay: st.stayHere,
+        onUnlocate: st.unlocate,
         ...(day !== null ? { moveTo: { days, current: day, onMove: (id: string, d: number) => useStore.getState().movePlaceTo(id, d) } } : {}),
       });
     if (popup.current?.id === pl.id && map.hasLayer(popup.current.popup)) {
@@ -102,6 +104,7 @@ export function MapView() {
     if (!el.current) return;
     const map = createMap(el.current);
     mapRef.current = map;
+    setMap(map);
     pins.current = new PinLayer(map, { onPlace: (p) => onPlaceRef.current(p) });
     planLayer.current = new PlanLayer(map, {
       onPlace: (p) => onPlaceRef.current(p),
@@ -128,6 +131,7 @@ export function MapView() {
     }, 50);
     return () => {
       clearTimeout(t);
+      setMap(null);
       pins.current?.destroy();
       planLayer.current?.destroy();
       borders.current?.destroy();
@@ -169,14 +173,15 @@ export function MapView() {
   useEffect(() => {
     const layer = pins.current;
     if (!layer) return;
-    if (!visible || planning) return layer.clear();
+    // Discover draws its own dots (screens/discover, map/discoverLayer)
+    if (!visible || planning || step === 'discover') return layer.clear();
     const any = anyCountry(sel);
     layer.update(
       places.filter((p) => p.coords).map((place) => ({ place, state: pinState(sel, place, any) })),
       pinMode,
       hotId,
     );
-  }, [visible, planning, sel, places, pinMode, hotId]);
+  }, [visible, planning, step, sel, places, pinMode, hotId]);
 
 
   // plan: rings, routes, pins, stays

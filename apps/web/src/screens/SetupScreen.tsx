@@ -5,6 +5,7 @@ import { MAX_DAYS, MIN_DAYS } from '../lib/constants';
 import { currencySymbol, parseTime } from '../lib/format';
 import { selectScope } from '../state/selectors';
 import { useStore } from '../state/store';
+import { EnrichStatus } from '../components/EnrichStatus';
 import { stayCity } from '../state/tripSlice';
 
 const PACES: Array<[Settings['pace'], string]> = [
@@ -65,6 +66,7 @@ export function SetupScreen() {
               change
             </button>
           </p>
+          <EnrichStatus />
         </div>
         <div className="pbody">
           <div className="field">

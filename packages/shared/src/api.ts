@@ -141,7 +141,7 @@ export interface PlaceDetails {
   /** true on every payload produced by the mock provider. */
   mock?: true;
   /** Where the data came from. */
-  source?: 'osm' | 'google' | 'mock';
+  source?: 'osm' | 'google' | 'mock' | 'wikidata' | 'wikipedia';
   website?: string;
   phone?: string;
   /** Wikidata item id, e.g. "Q12506". */

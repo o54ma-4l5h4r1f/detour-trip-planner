@@ -1,0 +1,296 @@
+import type { Place, PlaceDetails, PlaceRef } from '@detour/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { reduceEnrichment, type EnrichBatch } from '../lib/enrichMerge';
+import { Enricher, progressOf, type EnrichSnapshot } from './enrich';
+import { statusLine } from '../components/EnrichStatus';
+
+const place = (id: string, lat: number, over: Partial<Place> = {}): Place => ({
+  id,
+  name: `Test ${id}`,
+  coords: { lat, lng: 20 },
+  coordsSource: 'export',
+  mapsUrl: 'https://www.google.com/maps?cid=1',
+  category: 'other',
+  categorySource: 'guess',
+  mustSee: false,
+  source: 'import',
+  countryCode: 'AA',
+  city: 'Alpha',
+  ...over,
+});
+const det = (over: Partial<PlaceDetails> = {}): PlaceDetails => ({
+  placeId: 'osm:node/1', name: 'x', address: '', coords: { lat: 1, lng: 2 }, category: 'food', providerTypes: [],
+  rating: null, ratingCount: null, priceLevel: null, hours: [[{ open: 540, close: 1080 }], [], [], [], [], [], []],
+  visitMinutes: 50, photos: [], indoor: true, mapsUrl: '', resolved: true, matchConfidence: 0.9, ...over,
+});
+
+function mkHost(init: Partial<EnrichSnapshot> = {}) {
+  let st: EnrichSnapshot = { places: [], unresolved: [], enrich: {}, countries: { AA: true }, cities: { 'AA|Alpha': true }, stays: [], ...init };
+  const applied: EnrichBatch[] = [];
+  return {
+    get: () => st,
+    apply: (b: EnrichBatch) => {
+      applied.push(b);
+      const o = reduceEnrichment(st, b);
+      st = { ...st, places: o.places, unresolved: o.unresolved, enrich: o.enrich, cities: o.cities, countries: o.countries };
+    },
+    applied,
+    set: (p: Partial<EnrichSnapshot>) => (st = { ...st, ...p }),
+  };
+}
+
+const until = async (f: () => boolean, ms = 3000): Promise<void> => {
+  const t = Date.now();
+  while (!f()) {
+    if (Date.now() - t > ms) throw new Error('timeout');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+const FAST = { backoffBaseMs: 5, backoffMaxMs: 20, hiddenStopMs: 20 };
+
+class FakeProvider {
+  calls: PlaceRef[][] = [];
+  running = 0;
+  peak = 0;
+  failTimes = 0;
+  confidence = 0.9;
+  delay = 0;
+  byName: Record<string, PlaceDetails | null> = {};
+  detailsBatch = async (refs: readonly PlaceRef[], o: { signal?: AbortSignal } = {}): Promise<(PlaceDetails | null)[]> => {
+    this.calls.push([...refs]);
+    this.running++;
+    this.peak = Math.max(this.peak, this.running);
+    try {
+      if (this.delay) await new Promise((r) => setTimeout(r, this.delay));
+      if (o.signal?.aborted) throw new Error('aborted');
+      if (this.failTimes > 0) {
+        this.failTimes--;
+        throw new Error('down');
+      }
+      return refs.map((r) => (r.name && r.name in this.byName ? this.byName[r.name]! : det({ matchConfidence: this.confidence, coords: { lat: r.lat ?? 1, lng: r.lng ?? 2 } })));
+    } finally {
+      this.running--;
+    }
+  };
+}
+const geo = {
+  calls: [] as string[][],
+  reverseBatch: async (pts: Array<{ id: string }>) => {
+    geo.calls.push(pts.map((p) => p.id));
+    return { results: Object.fromEntries(pts.map((p) => [p.id, { city: 'Newtown', countryCode: 'AA' }])), pending: [] };
+  },
+};
+
+let e: Enricher | null = null;
+afterEach(() => {
+  e?.stop();
+  e = null;
+  geo.calls = [];
+});
+
+describe('queue priorities', () => {
+  it('works through the selected scope nearest to the first stay first, in batches of 20, one at a time', async () => {
+    const places = Array.from({ length: 45 }, (_, i) => place(`p${i}`, 10 + i * 0.001));
+    places.push(place('far', 11, { countryCode: 'BB', city: 'Beta' })); // outside the selection
+    const host = mkHost({ places, stays: [{ coords: { lat: 10.044, lng: 20 } }] });
+    const prov = new FakeProvider();
+    prov.delay = 5;
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => Object.values(host.get().enrich).filter((x) => x.details === 'done').length === 45);
+    // whole ~1 km cells (at most 2 per batch: a first result must not wait for twenty Overpass queries), never more than 20
+    expect(prov.calls.every((c) => c.length <= 20)).toBe(true);
+    expect(prov.calls.length).toBeGreaterThanOrEqual(3);
+    expect(prov.calls.flat()).toHaveLength(45);
+    expect(prov.calls[0]![0]!.name).toBe('Test p44'); // nearest to the stay
+    expect(prov.peak).toBe(1);
+    expect(e.peak.details).toBe(1);
+    expect(host.get().enrich.far?.details).toBeUndefined(); // not selected: no Overpass work
+    expect(host.get().places.find((p) => p.id === 'p0')?.category).toBe('food');
+  });
+
+  it('with no selection nothing is looked up in detail; a selection change re-prioritises', async () => {
+    const host = mkHost({ places: [place('a', 10), place('b', 11, { countryCode: 'BB', city: 'Beta' })], countries: {}, cities: {} });
+    const prov = new FakeProvider();
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(prov.calls).toHaveLength(0);
+    host.set({ countries: { BB: true }, cities: { 'BB|Beta': true } });
+    e.poke();
+    await until(() => host.get().enrich.b?.details === 'done');
+    expect(host.get().enrich.a?.details).toBeUndefined();
+    expect(prov.calls.flat().map((r) => r.name)).toEqual(['Test b']);
+  });
+
+  it('name-only places are resolved and placed; city names for the others only when nothing else is left', async () => {
+    const u = place('ftid:1', 0, { coords: null, coordsSource: 'none', countryCode: undefined, city: undefined, name: 'Invented Cafe' });
+    const host = mkHost({
+      places: [place('a', 10), place('o', 12, { countryCode: 'BB', city: 'Area 1' })],
+      unresolved: [u],
+    });
+    const prov = new FakeProvider();
+    prov.byName['Invented Cafe'] = det({ coords: { lat: 10.001, lng: 20.001 }, countryCode: 'AA', matchConfidence: 0.8 });
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => host.get().places.some((p) => p.id === 'ftid:1') && host.get().enrich.o?.city === 'done');
+    const found = host.get().places.find((p) => p.id === 'ftid:1')!;
+    expect(found.coordsSource).toBe('lookup');
+    expect(host.get().unresolved).toHaveLength(0);
+    // the located place also had its city looked up; 'o' (not selected) came last
+    const order = geo.calls.flat();
+    expect(order.indexOf('ftid:1')).toBeLessThan(order.indexOf('o'));
+    expect(host.get().places.find((p) => p.id === 'o')?.city).toBe('Newtown');
+    expect(progressOf(host.get())).toMatchObject({ nameFound: 1, nameTotal: 1 });
+  });
+});
+
+describe('results', () => {
+  it('low confidence leaves the guess and marks none; manual category is never overwritten', async () => {
+    const host = mkHost({
+      places: [place('a', 10), place('m', 10.001, { category: 'viewpoint', categorySource: 'manual' })],
+    });
+    const prov = new FakeProvider();
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => host.get().enrich.m?.details === 'done');
+    expect(host.get().places.find((p) => p.id === 'm')).toMatchObject({ category: 'viewpoint', categorySource: 'manual', visitMinutes: 50 });
+    e.stop();
+    prov.confidence = 0.3;
+    host.set({ places: [...host.get().places, place('low', 10.002)] });
+    e.start();
+    await until(() => host.get().enrich.low?.details === 'none');
+    expect(host.get().places.find((p) => p.id === 'low')).toMatchObject({ category: 'other', categorySource: 'guess' });
+  });
+
+  it('finished places are not looked up again after a reload (persisted status)', async () => {
+    const host = mkHost({ places: [place('a', 10), place('b', 10.001)] });
+    const prov = new FakeProvider();
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => host.get().enrich.b?.details === 'done' && host.get().enrich.a?.details === 'done');
+    e.stop();
+    const saved = JSON.parse(JSON.stringify(host.get().enrich));
+    saved.b = { details: 'pending' }; // interrupted by the reload
+    const prov2 = new FakeProvider();
+    const host2 = mkHost({ places: host.get().places, enrich: saved });
+    const e2 = new Enricher(host2, prov2, geo, FAST);
+    e2.start();
+    await until(() => host2.get().enrich.b?.details === 'done');
+    e2.stop();
+    expect(prov2.calls.flat().map((r) => r.name)).toEqual(['Test b']);
+  });
+});
+
+describe('pause, back-off, hidden tab', () => {
+  it('pause stops work, resume continues', async () => {
+    const places = Array.from({ length: 50 }, (_, i) => place(`p${i}`, 10 + i * 0.001));
+    const host = mkHost({ places });
+    const prov = new FakeProvider();
+    prov.delay = 15;
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => prov.calls.length >= 1);
+    e.pause();
+    expect(e.getStatus().paused).toBe(true);
+    await new Promise((r) => setTimeout(r, 60));
+    const n = prov.calls.length;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(prov.calls.length).toBe(n);
+    expect(Object.values(host.get().enrich).some((x) => x.details === 'pending')).toBe(false);
+    e.resume();
+    await until(() => Object.values(host.get().enrich).filter((x) => x.details === 'done').length === 50);
+  });
+
+  it('backs off exponentially, recovers by itself', async () => {
+    const host = mkHost({ places: [place('a', 10)] });
+    const prov = new FakeProvider();
+    prov.failTimes = 2;
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => e!.getStatus().failing);
+    await until(() => host.get().enrich.a?.details === 'done');
+    expect(prov.calls).toHaveLength(3);
+    expect(e.getStatus().failing).toBe(false);
+  });
+
+  it('stops after the retry cap until "retry now"', async () => {
+    const host = mkHost({ places: [place('a', 10)] });
+    const prov = new FakeProvider();
+    prov.failTimes = 1000;
+    e = new Enricher(host, prov, geo, { ...FAST, maxRetries: 3 });
+    e.start();
+    await until(() => e!.getStatus().tracks.details === 'stopped');
+    expect(prov.calls).toHaveLength(3);
+    const line = statusLine(progressOf(host.get()), e.getStatus());
+    expect(line?.text).toMatch(/^Types found for 0 of 1 places; opening hours for 0\. The map data service was unavailable/);
+    prov.failTimes = 0;
+    e.retryNow();
+    await until(() => host.get().enrich.a?.details === 'done');
+    expect(e.getStatus().failing).toBe(false);
+  });
+
+  it('aborts after the tab is hidden for a while and continues when visible again', async () => {
+    const places = Array.from({ length: 50 }, (_, i) => place(`p${i}`, 10 + i * 0.001));
+    const host = mkHost({ places });
+    const prov = new FakeProvider();
+    prov.delay = 10;
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => prov.calls.length >= 1);
+    e.setHidden(true);
+    await until(() => e!.getStatus().hidden);
+    await new Promise((r) => setTimeout(r, 40));
+    const n = prov.calls.length;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(prov.calls.length).toBe(n);
+    e.setHidden(false);
+    await until(() => Object.values(host.get().enrich).filter((x) => x.details === 'done').length === 50);
+  });
+
+  it('a short hide does not stop anything', async () => {
+    const host = mkHost({ places: [place('a', 10)] });
+    const prov = new FakeProvider();
+    e = new Enricher(host, prov, geo, { ...FAST, hiddenStopMs: 1000 });
+    e.setHidden(true);
+    e.setHidden(false);
+    expect(e.getStatus().hidden).toBe(false);
+  });
+});
+
+describe('Overpass down: Nominatim fallback', () => {
+  it('fills scoped places one by one while batches fail, capped per session', async () => {
+    const places = Array.from({ length: 6 }, (_, i) => place(`p${i}`, 10 + i * 0.05));
+    const host = mkHost({ places });
+    const prov = new FakeProvider();
+    prov.failTimes = 1000;
+    const asked: string[] = [];
+    const rev = async (r: PlaceRef) => {
+      asked.push(r.name!);
+      return det({ matchConfidence: 0.8, category: 'cafe' });
+    };
+    e = new Enricher(host, { detailsBatch: prov.detailsBatch, reverseDetails: rev }, geo, { ...FAST, fallbackAfterMs: 5, fallbackCap: 4, maxRetries: 2 });
+    e.start();
+    await until(() => e!.getStatus().tracks.details === 'stopped');
+    await until(() => asked.length === 4);
+    expect(asked).toHaveLength(4); // cap
+    expect(Object.values(host.get().enrich).filter((x) => x.details === 'done')).toHaveLength(4);
+    expect(host.get().places.filter((p) => p.category === 'cafe')).toHaveLength(4);
+    const line = statusLine(progressOf(host.get()), e.getStatus());
+    expect(line?.text).toMatch(/^Types found for 4 of 6 places; opening hours for 4\./);
+  });
+});
+
+describe('status line', () => {
+  const rt = (tracks: Partial<Record<'details' | 'resolved' | 'city', 'idle' | 'working'>> = {}) => ({
+    paused: false, failing: false, hidden: false, tracks: { details: 'idle' as const, resolved: 'idle' as const, city: 'idle' as const, ...tracks },
+  });
+  it('shows truthful counts while working and when finished', () => {
+    const p = { scope: 40, scopeDone: 12, matched: 9, withHours: 4, nameFound: 0, nameTotal: 0, cityTodo: 0, cityDone: 0 };
+    expect(statusLine(p, rt({ details: 'working' }))).toMatchObject({ text: 'Looking up place details…', done: 12, total: 40, working: true });
+    const fin = statusLine({ ...p, scopeDone: 40, matched: 23, withHours: 11 }, rt());
+    expect(fin?.text).toBe('Types and hours from OpenStreetMap for 23 of 40 places · opening hours known for 11');
+    expect(statusLine({ ...p, scopeDone: 40, matched: 0, withHours: 0 }, rt())?.text).toMatch(/No confident/);
+    expect(statusLine({ ...p, scope: 0, scopeDone: 0 }, rt())).toBeNull();
+  });
+});

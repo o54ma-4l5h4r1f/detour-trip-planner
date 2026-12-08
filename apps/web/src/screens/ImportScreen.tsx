@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImportError } from '../lib/importer';
-import { importFile } from '../services/importFile';
+import { readImportFile } from '../services/importFile';
+import { SharedTripCard } from '../components/SharedTripCard';
 import { useStore } from '../state/store';
 
 type Status =
@@ -12,7 +13,7 @@ type Status =
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 export function ImportScreen() {
-  const { places, loadImport, setStep, startOver } = useStore();
+  const { places, loadImport, loadTrip, setStep, startOver } = useStore();
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [over, setOver] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -22,7 +23,12 @@ export function ImportScreen() {
     if (!file) return;
     setStatus({ kind: 'busy' });
     try {
-      const r = await importFile(file);
+      const r = await readImportFile(file);
+      if (r.kind === 'trip') {
+        loadTrip(r.trip); // a Detour trip file: restores the session and opens the plan
+        setStatus({ kind: 'idle' });
+        return;
+      }
       loadImport(r.places, r.unresolved, r.stats);
       setStatus({ kind: 'done', places: r.places.length, countries: r.countries, noCoords: r.unresolved.length });
       timer.current = setTimeout(() => setStep('explore'), 1400);
@@ -71,6 +77,7 @@ export function ImportScreen() {
           </ol>
         </div>
         <div className="drop">
+          <SharedTripCard />
           <label
             className={`dz ${over ? 'over' : ''}`}
             id="dz"
@@ -90,7 +97,7 @@ export function ImportScreen() {
               id="file"
               className="sr-only"
               accept=".json,application/json"
-              aria-label="Choose Saved Places.json"
+              aria-label="Choose Saved Places.json or a Detour trip file"
               onChange={(e) => {
                 void handle(e.target.files?.[0]);
                 e.target.value = '';
@@ -98,7 +105,7 @@ export function ImportScreen() {
             />
             <div className="big serif">Drop Saved Places.json</div>
             <div className="mute">
-              or click to choose · <code>.json</code> from Google Takeout
+              or click to choose · <code>.json</code> from Google Takeout, or a saved Detour trip
             </div>
           </label>
           <div role="status" aria-live="polite">

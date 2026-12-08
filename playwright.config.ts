@@ -23,5 +23,5 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
   },
-  testMatch: preview ? /basepath\.spec\.ts/ : /(explore|setup|plan|board)\.spec\.ts/,
+  testMatch: preview ? /basepath\.spec\.ts/ : /(explore|setup|plan|board|discover|enrich|share)\.spec\.ts/,
 });

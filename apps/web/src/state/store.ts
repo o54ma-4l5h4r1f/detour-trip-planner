@@ -1,11 +1,16 @@
 import { create } from 'zustand';
 import type { Category, LatLng, Place } from '@detour/shared';
 import type { ImportStats } from '../lib/importer';
+import { reduceEnrichment, unlocatePlace, type EnrichBatch, type EnrichMap } from '../lib/enrichMerge';
+import { getEngine } from './engine';
 import { cityKey, placeCity, selectScope } from './selectors';
+import { DEFAULT_FILTERS, type DiscoverFilters } from '../screens/discover/filters';
 import {
   createTripSlice,
   emptyTrip,
   resetTripRuntime,
+  scopeKeyOf,
+  tripPlaces,
   type TripActions,
   type TripFields,
   type TripUi,
@@ -43,10 +48,21 @@ export interface PersistedState extends TripFields {
   /** Selected type filter; empty = all types. */
   cats: Partial<Record<Category, boolean>>;
   stayCandidates: StayCandidate[];
+  /** Background enrichment progress per place id (services/enrich.ts); survives a reload. */
+  enrich: EnrichMap;
+  /** Discover filters (kept when leaving and returning). */
+  discover: DiscoverFilters;
   theme: Theme;
   pinMode: PinMode;
   step: Step;
 }
+
+/** What a restored trip (file or share link) sets; everything else starts empty. */
+export type TripSnapshot = Pick<
+  PersistedState,
+  | 'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'stayCandidates' | 'enrich'
+  | 'stays' | 'settings' | 'assignments' | 'leftover' | 'dwellOverrides' | 'manualEdits'
+>;
 
 export interface UiState {
   hydrated: boolean;
@@ -60,6 +76,8 @@ export interface UiState {
   hoverCity: { cc: string; city: string } | null;
   /** Place whose popup should open + fly. `n` makes repeated requests distinct. */
   focusPlace: { id: string; n: number } | null;
+  /** Place (OSM id or saved id) whose detail sheet is open in Discover. */
+  discoverSel: string | null;
 }
 
 export interface Actions extends TripActions {
@@ -78,12 +96,20 @@ export interface Actions extends TripActions {
   setTheme(t: Theme): void;
   setPinMode(m: PinMode): void;
   setStep(s: Step): void;
+  setDiscover(patch: Partial<DiscoverFilters>): void;
+  selectDiscover(id: string | null): void;
   setHot(id: string | null): void;
   setHoverCC(cc: string | null): void;
   setHoverCity(v: { cc: string; city: string } | null): void;
   focus(id: string): void;
   /** "Start over / import another file": clears all imported data and selections. */
   startOver(): void;
+  /** One batch of background-enrichment results (lib/enrichMerge.ts); at most one plan refresh per call. */
+  applyEnrichment(batch: EnrichBatch): void;
+  /** "Not right - remove from map": a place located by name goes back to the saved-by-name list. */
+  unlocate(id: string): void;
+  /** Restore a trip file / shared trip: replaces the session and opens the plan (Explore when there is none). */
+  loadTrip(t: TripSnapshot): void;
 }
 
 export type State = PersistedState & UiState & TripUi & Actions;
@@ -96,7 +122,7 @@ export const initialTheme = (): Theme =>
 
 const emptyData = (): Pick<
   PersistedState,
-  'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'stayCandidates'
+  'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'stayCandidates' | 'discover' | 'enrich'
 > => ({
   places: [],
   unresolved: [],
@@ -105,6 +131,8 @@ const emptyData = (): Pick<
   cities: {},
   cats: {},
   stayCandidates: [],
+  enrich: {},
+  discover: { ...DEFAULT_FILTERS },
 });
 
 const mapPlace = (places: Place[], id: string, f: (p: Place) => Place): Place[] =>
@@ -122,6 +150,7 @@ export const useStore = create<State>()((set, get) => ({
   hoverCC: null,
   hoverCity: null,
   focusPlace: null,
+  discoverSel: null,
 
   loadImport: (places, unresolved, importStats) =>
     {
@@ -167,9 +196,11 @@ export const useStore = create<State>()((set, get) => ({
   setStep: (step) => {
     const s = get();
     if (TRIP_STEPS.includes(step) && selectScope(s).length === 0) return;
-    set({ step, pick: null, planView: step === 'plan' ? s.planView : 'all' });
+    set({ step, pick: null, discoverSel: null, planView: step === 'plan' ? s.planView : 'all' });
     if (TRIP_STEPS.includes(step)) get().ensureTrip();
   },
+  setDiscover: (patch) => set({ discover: { ...get().discover, ...patch } }),
+  selectDiscover: (discoverSel) => set({ discoverSel }),
   setHot: (hotId) => set({ hotId }),
   setHoverCC: (hoverCC) => set({ hoverCC }),
   setHoverCity: (hoverCity) => set({ hoverCity }),
@@ -178,6 +209,61 @@ export const useStore = create<State>()((set, get) => ({
   startOver: () => {
     resetTripRuntime();
     set({ ...emptyData(), ...emptyTrip(), step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null });
+  },
+
+  applyEnrichment: (batch) => {
+    const s = get();
+    const out = reduceEnrichment(s, batch);
+    if (!out.changed && out.cities === s.cities && out.countries === s.countries) return;
+    const keyBefore = s.scopeKey === scopeKeyOf(s);
+    set({ places: out.places, unresolved: out.unresolved, enrich: out.enrich, cities: out.cities, countries: out.countries });
+    let now = get();
+    if (keyBefore) set({ scopeKey: scopeKeyOf(now) });
+    // places found by name join the plan like a Discover addition: into "didn't fit", never reshuffling
+    const fresh = out.located.filter((p) => tripPlaces(now).some((x) => x.id === p.id));
+    if (fresh.length > 0 && now.stays.length > 0 && keyBefore) {
+      let arr = { assignments: now.assignments, leftover: now.leftover };
+      for (const p of fresh) arr = getEngine().addToLeftover(arr, p.id);
+      set({ ...arr, hold: [...new Set([...now.hold, ...fresh.map((p) => p.id)])] });
+      get().recomputePlan();
+      return;
+    }
+    // new hours / visit lengths: re-time the plan once per batch; only re-order when nobody has edited it
+    now = get();
+    const inPlan = (id: string): boolean => now.assignments.some((a) => a.placeIds.includes(id)) || now.leftover.includes(id);
+    if (out.timingChanged.some(inPlan) && now.stays.length > 0) {
+      if (!now.manualEdits && keyBefore && (now.step === 'setup' || now.step === 'explore')) now.replanNow();
+      else if (now.step === 'discover' || now.step === 'setup' || now.step === 'plan') now.recomputePlan();
+    }
+  },
+
+  unlocate: (id) => {
+    const s = get();
+    const p = s.places.find((x) => x.id === id);
+    if (!p || p.coordsSource !== 'lookup') return;
+    const keyBefore = s.scopeKey === scopeKeyOf(s);
+    const { [id]: _d, ...dwell } = s.dwellOverrides;
+    set({
+      places: s.places.filter((x) => x.id !== id),
+      unresolved: [...s.unresolved, unlocatePlace(p)],
+      enrich: { ...s.enrich, [id]: { resolved: 'none' } },
+      dwellOverrides: dwell,
+      hold: s.hold.filter((x) => x !== id),
+      stayCandidates: s.stayCandidates.filter((x) => x.placeId !== id),
+    });
+    const now = get();
+    if (keyBefore) set({ scopeKey: scopeKeyOf(now) });
+    if (now.stays.length === 0) return;
+    set({ ...getEngine().removePlace({ assignments: now.assignments, leftover: now.leftover }, id) });
+    get().recomputePlan();
+  },
+
+  loadTrip: (t) => {
+    resetTripRuntime();
+    const step = t.assignments.length > 0 && t.stays.length > 0 ? 'plan' : 'explore';
+    set({ ...emptyData(), ...emptyTrip(), ...t, step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null, hold: [] });
+    set({ scopeKey: scopeKeyOf(get()) });
+    get().setStep(step);
   },
 
   ...createTripSlice(set, get),

@@ -417,7 +417,7 @@ export class OsmPlacesProvider implements PlacesProvider {
 
   // ───────────── nearby ─────────────
 
-  async nearby(q: NearbyQuery): Promise<PlaceDetails[]> {
+  async nearby(q: NearbyQuery, opts: { signal?: AbortSignal } = {}): Promise<PlaceDetails[]> {
     const cats = (q.categories && q.categories.length > 0 ? q.categories : ALL_CATEGORIES).filter((c) => c !== 'other');
     if (cats.length === 0) return [];
     const want = new Set<Category>(cats);
@@ -427,7 +427,7 @@ export class OsmPlacesProvider implements PlacesProvider {
     const at = `${radius},${coordKey(q.lat, 4)},${coordKey(q.lng, 4)}`;
     const stmts = overpassFilters(cats).map((f) => `nwr(around:${at})["name"]${f};`);
     const cap = Math.min(2500, Math.max(400, limit * 12));
-    const els = await this.overpass.query(`(${stmts.join('')});out tags center ${cap};`, TTL_NEARBY);
+    const els = await this.overpass.query(`(${stmts.join('')});out tags center ${cap};`, TTL_NEARBY, opts.signal);
 
     const seen = new Set<string>();
     const places: PlaceDetails[] = [];

@@ -1,3 +1,4 @@
+import { normalizeFilters } from '../screens/discover/filters';
 import { TRIP_STEPS, useStore, type PersistedState, type State, type Theme } from './store';
 
 /** Bump when the persisted shape changes incompatibly. */
@@ -12,6 +13,8 @@ const pick = (s: State): Omit<PersistedState, 'theme'> => ({
   cities: s.cities,
   cats: s.cats,
   stayCandidates: s.stayCandidates,
+  enrich: s.enrich,
+  discover: s.discover,
   stays: s.stays,
   settings: s.settings,
   assignments: s.assignments,
@@ -48,7 +51,7 @@ export function hydrate(): void {
     const saved = raw ? (JSON.parse(raw) as Partial<PersistedState>) : null;
     if (saved && Array.isArray(saved.places)) {
       const step = saved.places.length === 0 || saved.step === 'import' ? 'import' : (saved.step ?? 'explore');
-      useStore.setState({ ...saved, theme: readTheme() ?? useStore.getState().theme, step });
+      useStore.setState({ ...saved, discover: normalizeFilters(saved.discover), theme: readTheme() ?? useStore.getState().theme, step });
     }
   } catch {
     /* private mode / blocked or corrupt storage: start empty */

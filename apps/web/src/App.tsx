@@ -3,7 +3,7 @@ import { MapView } from './map/MapView';
 import { TopBar } from './components/TopBar';
 import { ImportScreen } from './screens/ImportScreen';
 import { ExploreScreen } from './screens/ExploreScreen';
-import { PlaceholderScreen } from './screens/PlaceholderScreen';
+import { DiscoverScreen } from './screens/discover/DiscoverScreen';
 import { SetupScreen } from './screens/SetupScreen';
 import { PlanScreen } from './screens/plan/PlanScreen';
 import { PickBar } from './components/PickBar';
@@ -11,6 +11,7 @@ import { selectScope } from './state/selectors';
 import { STEPS, useStore, type Step } from './state/store';
 import { syntheticPlaces } from './lib/synthetic';
 import { disablePersistence } from './state/persist';
+import { checkShareHash } from './services/shareIntake';
 
 const isStep = (v: string): v is Step => STEPS.some((s) => s.key === v);
 
@@ -43,6 +44,7 @@ export function App() {
   }, [step, hydrated]);
   useEffect(() => {
     const onHash = (): void => {
+      if (location.hash.startsWith('#t=')) return checkShareHash(); // a shared link pasted into this tab
       const k = location.hash.replace(/^#\//, '');
       const st = useStore.getState();
       if (isStep(k) && k !== st.step && (k === 'import' || st.places.length > 0)) setStep(k);
@@ -63,7 +65,7 @@ export function App() {
       {effective === 'import' && <ImportScreen />}
       {effective === 'explore' && <ExploreScreen />}
       {effective === 'setup' && <SetupScreen />}
-      {effective === 'discover' && <PlaceholderScreen step={effective} />}
+      {effective === 'discover' && <DiscoverScreen />}
       {effective === 'plan' && <PlanScreen />}
     </>
   );

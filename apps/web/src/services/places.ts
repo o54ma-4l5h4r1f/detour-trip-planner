@@ -1,0 +1,138 @@
+import { CompositePlacesProvider, type PlaceDetails, type PlacesProvider } from '@detour/providers';
+import { SessionCache } from '../engine/sessionCache';
+
+let provider: PlacesProvider | null = null;
+
+/**
+ * THE one place where the app's places provider is created: Wikipedia, Wikidata and OpenStreetMap
+ * (Nominatim, Overpass last and optional) combined, with Wikimedia Commons photos. All keyless and CORS-open;
+ * every source has its own timeout; results are cached in sessionStorage.
+ * The mock provider is for tests only (setPlaces) and is never created here.
+ */
+export function getPlaces(): PlacesProvider {
+  // own prefix and cap: big nearby responses must not evict the travel-time cache of the engine
+  return (provider ??= new CompositePlacesProvider({ cache: new SessionCache({ prefix: 'detour:osm:', maxBytes: 3_000_000 }) }));
+}
+
+/** Tests: inject a provider (null = back to the default). */
+export function setPlaces(p: PlacesProvider | null): void {
+  provider = p;
+  photoCache.clear();
+}
+
+// ───────────── photos of a place (candidates and saved places) ─────────────
+
+export interface PhotoInfo {
+  /** Directly loadable image URL. */
+  url: string;
+  /** Attribution page (Commons file page). */
+  credit?: string;
+}
+
+/** Commons file page of a `Special:FilePath/<file>` URL or an upload.wikimedia.org URL. */
+export function creditFromUrl(url: string): string | undefined {
+  const a = /^https:\/\/commons\.wikimedia\.org\/wiki\/Special:FilePath\/([^?#]+)/.exec(url);
+  if (a?.[1]) return `https://commons.wikimedia.org/wiki/File:${a[1]}`;
+  const b = /^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)/.exec(url);
+  if (b?.[1]) return `https://commons.wikimedia.org/wiki/File:${b[1]}`;
+  return undefined;
+}
+
+export interface PhotoSeed {
+  id: string;
+  name: string;
+  coords: { lat: number; lng: number } | null;
+  photos?: readonly string[] | undefined;
+  photoCredits?: readonly string[] | undefined;
+  wikidata?: string | undefined;
+  wikipedia?: string | undefined;
+  commons?: string | undefined;
+}
+
+type PhotosFor = (p: Pick<PlaceDetails, 'wikidata' | 'wikipedia' | 'commons'>, width?: number) => Promise<{ photos: string[]; photoCredits: string[] }>;
+const photosForOf = (p: PlacesProvider): PhotosFor | null => {
+  const f = (p as unknown as { photosFor?: PhotosFor }).photosFor;
+  return typeof f === 'function' ? f.bind(p) : null;
+};
+
+const photoCache = new Map<string, Promise<PhotoInfo[]>>();
+let running = 0;
+const waiting: Array<() => void> = [];
+const LIMIT = 4;
+async function slot<T>(job: () => Promise<T>): Promise<T> {
+  if (running >= LIMIT) await new Promise<void>((r) => waiting.push(r));
+  running++;
+  try {
+    return await job();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
+/** Seed for a nearby candidate (its OSM tags already name the Wikimedia items). */
+export const seedOfCandidate = (d: PlaceDetails): PhotoSeed => ({
+  id: d.placeId,
+  name: d.name,
+  coords: d.coords,
+  photos: d.photos,
+  photoCredits: d.photoCredits,
+  wikidata: d.wikidata,
+  wikipedia: d.wikipedia,
+  commons: d.commons,
+});
+
+/**
+ * Photos of a place at `width`: what the place already carries, then (when `all`, or when it has none)
+ * the provider's lazy Wikimedia lookup. `byDetails` asks the provider for the place by name and coordinates
+ * (saved places do not carry wikidata ids). Never rejects; never invents an image.
+ */
+export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: boolean; byDetails?: boolean } = {}): Promise<PhotoInfo[]> {
+  const key = `${seed.id}|${width}|${opts.all ? 'all' : 'one'}|${opts.byDetails ? 'd' : ''}`;
+  const hit = photoCache.get(key);
+  if (hit) return hit;
+  const run = async (): Promise<PhotoInfo[]> => {
+    const prov = getPlaces();
+    const refs: string[] = [...(seed.photos ?? [])];
+    const credits: Array<string | undefined> = [...(seed.photoCredits ?? [])];
+    const add = (rs: readonly string[], cs: readonly string[] = []): void => {
+      rs.forEach((r, i) => {
+        if (!refs.includes(r)) {
+          refs.push(r);
+          credits[refs.length - 1] = cs[i];
+        }
+      });
+    };
+    try {
+      let src: Pick<PlaceDetails, 'wikidata' | 'wikipedia' | 'commons'> = seed;
+      if (opts.byDetails && refs.length === 0 && !seed.wikidata && !seed.wikipedia && !seed.commons) {
+        const d = await prov.details({ name: seed.name, ...(seed.coords ? { lat: seed.coords.lat, lng: seed.coords.lng } : {}) });
+        if (d) {
+          add(d.photos, d.photoCredits ?? []);
+          src = d;
+        }
+      }
+      const pf = photosForOf(prov);
+      if (pf && (src.wikidata || src.wikipedia || src.commons) && (opts.all || refs.length === 0)) {
+        const r = await pf(src, 800);
+        add(r.photos, r.photoCredits);
+      }
+    } catch {
+      /* no photos is a fine answer */
+    }
+    return refs.flatMap((r, i): PhotoInfo[] => {
+      let url: string | null = null;
+      try {
+        url = prov.photoUrl?.(r, width) ?? prov.photoDataUrl?.(r, width) ?? null;
+      } catch {
+        url = null;
+      }
+      if (!url) return [];
+      const credit = credits[i] ?? creditFromUrl(r);
+      return [{ url, ...(credit ? { credit } : {}) }];
+    });
+  };
+  const p = slot(run);
+  photoCache.set(key, p);
+  return p;
+}

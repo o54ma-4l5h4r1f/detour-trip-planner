@@ -1,6 +1,7 @@
 import { STEPS, useStore } from '../state/store';
 import { anyCountry, selectScope } from '../state/selectors';
 import { useMemo } from 'react';
+import { TripMenu } from './TripMenu';
 
 export function TopBar() {
   const { step, places, countries, cities, cats, pinMode, theme, setStep, setPinMode, setTheme } = useStore();
@@ -30,6 +31,7 @@ export function TopBar() {
           </button>
         ))}
       </nav>
+      {has && <TripMenu />}
       {has && (
         <button
           type="button"
