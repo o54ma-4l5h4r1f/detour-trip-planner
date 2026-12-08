@@ -2,6 +2,18 @@ import L from 'leaflet';
 import type { WorldFeature } from '../lib/geo';
 import { regionName } from '../lib/regions';
 import { cssVar } from './createMap';
+import { isMapAlive } from './mapRegistry';
+
+/**
+ * Leaflet inserts string tooltip content as HTML. Labels here come from imported files,
+ * shared links and public geocoders, so they are always passed as a text-only element.
+ */
+function textEl(text: string): HTMLElement {
+  const el = document.createElement('span');
+  el.textContent = text;
+  return el;
+}
+
 
 export interface BorderState {
   /** Countries that have saved places (the only interactive ones). */
@@ -29,13 +41,21 @@ export class BorderLayer {
     this.halo.addTo(map);
   }
 
+  private dead = false;
+  private get live(): boolean {
+    return !this.dead && isMapAlive(this.map);
+  }
+
   destroy(): void {
+    this.dead = true;
+    this.hideRing();
     this.land?.remove();
     this.borders.remove();
     this.halo.remove();
   }
 
   clear(): void {
+    if (!this.live) return;
     this.land?.remove();
     this.land = null;
     this.borders.clearLayers();
@@ -45,6 +65,7 @@ export class BorderLayer {
 
   /** Faint landmass behind everything (non-interactive). */
   drawLand(world: WorldFeature[] | null): void {
+    if (!this.live) return;
     this.land?.remove();
     this.land = null;
     if (!world) return;
@@ -57,6 +78,7 @@ export class BorderLayer {
   }
 
   drawBorders(st: BorderState): void {
+    if (!this.live) return;
     this.borders.clearLayers();
     const acc = cssVar('--accent');
     const ink = cssVar('--ink');
@@ -80,7 +102,7 @@ export class BorderLayer {
         interactive: !pl,
       })
         .on('click', () => this.onToggle(cc))
-        .bindTooltip(regionName(cc), { sticky: true, className: 'halo' })
+        .bindTooltip(textEl(regionName(cc)), { sticky: true, className: 'halo' })
         .addTo(this.borders);
     }
   }
@@ -88,6 +110,7 @@ export class BorderLayer {
   /** Labelled ring around a set of points (city hover). */
   showRing(points: Array<{ lat: number; lng: number }>, label: string): void {
     this.hideRing();
+    if (!this.live) return;
     if (!points.length) return;
     const c = {
       lat: points.reduce((a, p) => a + p.lat, 0) / points.length,
@@ -98,7 +121,7 @@ export class BorderLayer {
     const acc = cssVar('--accent');
     this.ring = L.circle(ll, { radius: r, color: acc, weight: 2, dashArray: '4 6', fillColor: acc, fillOpacity: 0.12, interactive: false })
       .addTo(this.halo)
-      .bindTooltip(label, { permanent: true, direction: 'top', className: 'halo' });
+      .bindTooltip(textEl(label), { permanent: true, direction: 'top', className: 'halo' });
     this.ring.openTooltip();
   }
 
