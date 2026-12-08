@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { FIXTURE } from './helpers';
+import { FIXTURE, QUIET } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -14,7 +14,7 @@ const metas = async (c: Locator) => c.locator('.bc .ps').allInnerTexts();
 const allNames = async (p: Page) => Promise.all([0, 1, 2].map((i) => names(cols(p).nth(i))));
 
 async function openBoard(page: Page): Promise<void> {
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.locator('#file').setInputFiles(FIXTURE);
   await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.crow')).toHaveCount(8);

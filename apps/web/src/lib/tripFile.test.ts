@@ -126,14 +126,14 @@ describe('trip file validation', () => {
         j.places[1].website = 'https://ok.example/a';
       }),
     );
-    const a = t.places[0]! as Place & { website?: string };
+    const a = t.places[0]! as Place;
     expect(a.mapsUrl).toBe('https://www.google.com/maps?cid=7');
     expect(a.website).toBeUndefined();
     expect(a.photos).toBeUndefined();
     expect(a.name).toBe('<img src=x onerror=alert(1)>'); // text, never HTML: rendered by React / textContent
     expect(Object.keys(a)).not.toContain('onclick');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-    expect((t.places[1] as Place & { website?: string }).website).toBe('https://ok.example/a');
+    expect((t.places[1] as Place).website).toBe('https://ok.example/a');
     for (const p of [...t.places, ...t.unresolved]) expect(p.mapsUrl).toMatch(/^https:\/\/www\.google\.com\/maps/);
   });
 

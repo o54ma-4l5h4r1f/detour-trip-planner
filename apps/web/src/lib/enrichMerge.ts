@@ -4,6 +4,7 @@
  */
 import { mapsUrlFor, type Place, type PlaceDetails, type ReverseGeocode } from '@detour/shared';
 import { cityKey, placeCity } from '../state/selectors';
+import { unifyCityVariants } from './cities';
 
 /**
  * A provider match is trusted for category / hours / visit length at `matchConfidence >= CONFIDENT`.
@@ -22,9 +23,6 @@ export type Track = 'details' | 'city' | 'resolved';
 export type TrackStatus = 'pending' | 'done' | 'none' | 'error';
 export type EnrichEntry = { [K in Track]?: TrackStatus };
 export type EnrichMap = Record<string, EnrichEntry>;
-
-/** Place fields the web app keeps beyond the shared `Place` type. */
-export type EnrichedPlace = Place & { website?: string };
 
 export interface EnrichBatch {
   /** Status marks only (pending / error), no data. */
@@ -73,8 +71,8 @@ export function safePhoto(u: unknown): string | undefined {
 const sameJson = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** Fold a confident provider match into a place. Never overwrites a manual category. */
-export function applyDetails(p: Place, d: PlaceDetails): { place: EnrichedPlace; timingChanged: boolean } {
-  const next: EnrichedPlace = { ...p };
+export function applyDetails(p: Place, d: PlaceDetails): { place: Place; timingChanged: boolean } {
+  const next: Place = { ...p };
   if (p.categorySource !== 'manual' && d.category !== 'other') {
     next.category = d.category;
     next.categorySource = 'provider';
@@ -89,14 +87,14 @@ export function applyDetails(p: Place, d: PlaceDetails): { place: EnrichedPlace;
   if (!p.countryCode && d.countryCode && /^[A-Z]{2}$/.test(d.countryCode)) next.countryCode = d.countryCode;
   const timingChanged =
     next.category !== p.category || !sameJson(next.hours, p.hours) || next.visitMinutes !== p.visitMinutes;
-  const dirty = timingChanged || !sameJson(next.photos, p.photos) || next.website !== (p as EnrichedPlace).website || next.countryCode !== p.countryCode;
+  const dirty = timingChanged || !sameJson(next.photos, p.photos) || next.website !== p.website || next.countryCode !== p.countryCode;
   return { place: dirty ? next : p, timingChanged };
 }
 
 /** Name-only place + a lookup hit -> a mapped place flagged `coordsSource: 'lookup'`. */
-export function locatePlace(p: Place, d: PlaceDetails): EnrichedPlace {
+export function locatePlace(p: Place, d: PlaceDetails): Place {
   const coords = d.coords as NonNullable<PlaceDetails['coords']>;
-  const base: EnrichedPlace = {
+  const base: Place = {
     ...p,
     coords,
     coordsSource: 'lookup',
@@ -226,7 +224,10 @@ export function reduceEnrichment(s: EnrichInput, batch: EnrichBatch): EnrichOutp
     unresolved = unresolved.filter((u) => !ids.has(u.id));
     places = [...places, ...located.filter((p) => !idx.has(p.id))];
   }
-  const sel = patched.size > 0 ? migrateSelection(s.places, places, s) : { cities: s.cities, countries: s.countries };
+  const unified = unifyCityVariants(places);
+  const renamed = unified !== places;
+  places = unified;
+  const sel = patched.size > 0 || renamed ? migrateSelection(s.places, places, s) : { cities: s.cities, countries: s.countries };
   const changed = places !== s.places || unresolved !== s.unresolved || enrich !== s.enrich;
   return { places, unresolved, enrich, cities: sel.cities, countries: sel.countries, timingChanged: [...timing], located, changed };
 }

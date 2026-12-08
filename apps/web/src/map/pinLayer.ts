@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { isMapAlive } from './mapRegistry';
 import Supercluster, { type ClusterProperties } from 'supercluster';
 import type { Place } from '@detour/shared';
 import { iconSvg } from '../lib/icons';
@@ -47,7 +48,10 @@ export class PinLayer {
     });
   }
 
+  private dead = false;
+
   destroy(): void {
+    this.dead = true;
     this.map.off('moveend', this.render);
     this.group.remove();
   }
@@ -89,6 +93,7 @@ export class PinLayer {
   }
 
   private render = (): void => {
+    if (this.dead || !isMapAlive(this.map)) return;
     this.group.clearLayers();
     const b = this.map.getBounds().pad(0.25);
     const bbox: [number, number, number, number] = [

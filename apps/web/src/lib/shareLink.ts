@@ -128,7 +128,7 @@ export function toCompact(s: ShareInput): Compact | null {
       if (p.countryCode) c.k = p.countryCode;
       if (p.city) c.t = p.city;
       if (p.region) c.r = p.region;
-      const site = (p as Place & { website?: string }).website;
+      const site = p.website;
       if (site) c.w = site;
       return c;
     }),

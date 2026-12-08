@@ -1,6 +1,6 @@
 import type { Place } from '@detour/shared';
 import { ImportError, parseSavedPlaces, type ImportStats } from '../lib/importer';
-import { applyCities } from '../lib/cities';
+import { applyCities, unifyCityVariants } from '../lib/cities';
 import { resolveCountries } from '../lib/geo';
 import { cityResolver } from './cityResolver';
 import { loadPreparedWorld } from './borders';
@@ -51,7 +51,7 @@ async function fromTakeout(json: unknown): Promise<ImportOutcome> {
       /* borders unavailable: leave countries unresolved */
     }
   }
-  places = applyCities(places, await cityResolver.resolve(places));
+  places = unifyCityVariants(applyCities(places, await cityResolver.resolve(places)));
   return {
     places,
     unresolved: res.unresolved,

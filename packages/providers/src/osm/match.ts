@@ -32,6 +32,11 @@ export function nameTokens(s: string): string[] {
   return kept.length > 0 ? kept : all;
 }
 
+/** Identity-carrying tokens: no stop words, no category-like words ("Hagia Sophia Grand Mosque" -> hagia, sophia, grand). */
+export function significantTokens(s: string): string[] {
+  return nameTokens(s).filter((t) => !GENERIC.has(t));
+}
+
 /** Character bigrams per token (never across token boundaries); one-char tokens count as themselves. */
 const bigramsOf = (tokens: readonly string[]): Map<string, number> => {
   const m = new Map<string, number>();

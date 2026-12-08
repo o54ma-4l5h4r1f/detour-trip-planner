@@ -44,6 +44,24 @@ describe('tariffs', () => {
     expect(formatMoney(4200, 'JPY', 'en-US')).toContain('4,200');
   });
 
+  it.each([
+    [0, 'USD', '$0.00'],
+    [7.43, 'USD', '$7.43'],
+    [3.5, 'USD', '$3.50'],
+    [9.994, 'USD', '$9.99'],
+    [9.996, 'USD', '$10'],
+    [10, 'USD', '$10'],
+    [29.6, 'USD', '$30'],
+    [1234.5, 'USD', '$1,235'],
+    [8.84, 'EUR', '€8.84'],
+    [4.5, 'JPY', '¥5'],
+    [4200.4, 'JPY', '¥4,200'],
+    [12345, 'KRW', '₩12,345'],
+    [0.4, 'KRW', '₩0'],
+  ])('money table: %s %s -> %s', (amount, cur, want) => {
+    expect(formatMoney(amount, cur, 'en-US')).toBe(want);
+  });
+
   it('tariffsByDay follows each day start stay; plannerTariff uses the first stay', () => {
     const places = [place('a', 41, 29, { countryCode: 'TR' }), place('b', 51.5, -0.1, { countryCode: 'GB' })];
     const stays = [stay('s1', 41.01, 29.01, 0), stay('s2', 51.5, -0.12, 1)];

@@ -159,8 +159,8 @@ describe('hostile and corrupt share links', () => {
       c.p[1].w = 'https://safe.example/x';
     }));
     expect(ok.places[0]?.name).toBe('<script>alert(1)</script>');
-    expect((ok.places[0] as Place & { website?: string }).website).toBeUndefined();
-    expect((ok.places[1] as Place & { website?: string }).website).toBe('https://safe.example/x');
+    expect((ok.places[0] as Place).website).toBeUndefined();
+    expect((ok.places[1] as Place).website).toBe('https://safe.example/x');
     for (const p of ok.places) expect(p.mapsUrl).toMatch(/^https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=-?[\d.]+,-?[\d.]+$/);
   });
 

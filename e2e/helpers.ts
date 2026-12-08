@@ -35,7 +35,17 @@ export const SYNTH = syntheticTakeout([
 ]);
 
 export async function upload(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }): Promise<void> {
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.locator('#file').setInputFiles(file);
   await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+}
+
+/** The app URL for specs that need a quiet network: background enrichment off (remembered for the session). */
+export const QUIET = './?enrich=off';
+
+/** A share link (or any app URL) with enrichment switched off, keeping its fragment. */
+export function quietUrl(url: string): string {
+  const [base = '', hash] = url.split('#');
+  const q = base.includes('?') ? `${base}&enrich=off` : `${base}?enrich=off`;
+  return hash === undefined ? q : `${q}#${hash}`;
 }

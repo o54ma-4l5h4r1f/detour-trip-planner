@@ -3,8 +3,7 @@
  * OSM object with its class/type and extratags (opening_hours, website, wikidata). It is accepted only when the
  * object's NAME matches the saved place's name; everything goes through the provider's shared 1 req/s queue.
  */
-import { nameSimilarity, parseOpeningHours, tagsToCategory, typicalVisitMinutes } from '@detour/providers';
-import { throttled } from '@detour/providers/src/geocode';
+import { nameSimilarity, parseOpeningHours, tagsToCategory, throttled, typicalVisitMinutes } from '@detour/providers';
 import { mapsUrlFor, type PlaceDetails, type PlaceRef } from '@detour/shared';
 
 interface Hit {

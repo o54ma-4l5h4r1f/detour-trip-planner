@@ -256,7 +256,7 @@ function placeOf(v: unknown, mapped: boolean): Place {
     if (photos.length > 0) p.photos = photos;
   }
   const site = safeHttpUrl(v.website);
-  if (site) (p as Place & { website?: string }).website = site;
+  if (site) p.website = site;
   // outbound link: always rebuilt, never read from the file
   p.mapsUrl = mapsUrlFor({ ...(p.cid ? { cid: p.cid } : {}), coords: p.coords, name: p.name });
   return p;

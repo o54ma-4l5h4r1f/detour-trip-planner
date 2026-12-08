@@ -151,6 +151,82 @@ export const localCityResolver: CityResolver = {
   resolve: (places) => Promise.resolve(resolveCitiesLocal(places)),
 };
 
+/** Optimal-string-alignment (Damerau-Levenshtein with adjacent transpositions) distance. */
+export function damerauLevenshtein(a: string, b: string): number {
+  const x = [...a];
+  const y = [...b];
+  const d: number[][] = Array.from({ length: x.length + 1 }, (_, i) => [i, ...Array<number>(y.length).fill(0)]);
+  for (let j = 1; j <= y.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= x.length; i++) {
+    for (let j = 1; j <= y.length; j++) {
+      const cost = x[i - 1] === y[j - 1] ? 0 : 1;
+      let v = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && x[i - 1] === y[j - 2] && x[i - 2] === y[j - 1]) v = Math.min(v, d[i - 2]![j - 2]! + 1);
+      d[i]![j] = v;
+    }
+  }
+  return d[x.length]![y.length]!;
+}
+
+/** Case, diacritics, punctuation and whitespace removed: the comparison form of a city label. */
+const cityForm = (s: string): string => normalize(s).replace(/[^\p{L}\p{N}]+/gu, '');
+
+const VARIANT_KM = 25;
+const AREA_LABEL = /^Area \d+$/;
+
+/**
+ * Network-free clean-up of city labels: within one country, labels that differ only in case, diacritics,
+ * punctuation or spacing, or by a typo-sized edit (distance 1, or 2 from 14 characters with the same first
+ * and last letter; names of 8+ characters only), and whose pins lie within 25 km of each other, are one city. The most frequent
+ * spelling wins (ties: the longer, then alphabetical). Returns the same array when nothing changes.
+ */
+export function unifyCityVariants(places: Place[]): Place[] {
+  type Label = { label: string; form: string; n: number; pins: Array<{ lat: number; lng: number }> };
+  const byCountry = new Map<string, Map<string, Label>>();
+  for (const p of places) {
+    if (!p.city || !p.coords || p.city === 'Elsewhere' || AREA_LABEL.test(p.city)) continue;
+    const cc = p.countryCode ?? '??';
+    const labels = byCountry.get(cc) ?? new Map<string, Label>();
+    byCountry.set(cc, labels);
+    const l = labels.get(p.city) ?? { label: p.city, form: cityForm(p.city), n: 0, pins: [] };
+    l.n++;
+    if (l.pins.length < 200) l.pins.push(p.coords);
+    labels.set(p.city, l);
+  }
+  const rename = new Map<string, string>(); // `${cc}|${label}` -> canonical label
+  for (const [cc, labels] of byCountry) {
+    const list = [...labels.values()];
+    if (list.length < 2) continue;
+    const parent = list.map((_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+    const near = (a: Label, b: Label): boolean => a.pins.some((p) => b.pins.some((q) => haversineM(p, q) <= VARIANT_KM * 1000));
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i]!;
+        const b = list[j]!;
+        const short = Math.min(a.form.length, b.form.length);
+        const dist = a.form === b.form ? 0 : short >= 8 ? damerauLevenshtein(a.form, b.form) : 9;
+        // two edits only for long names that still start and end alike ("Northfield" / "Southfield" are two edits apart but differ)
+        const sameEnds = a.form[0] === b.form[0] && a.form.at(-1) === b.form.at(-1);
+        const similar = dist <= 1 || (dist === 2 && short >= 14 && sameEnds);
+        if (similar && near(a, b)) parent[find(i)] = find(j);
+      }
+    }
+    const groups = new Map<number, Label[]>();
+    list.forEach((l, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), l]));
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const win = [...g].sort((a, b) => b.n - a.n || b.label.length - a.label.length || a.label.localeCompare(b.label))[0]!;
+      for (const l of g) if (l !== win) rename.set(`${cc}|${l.label}`, win.label);
+    }
+  }
+  if (rename.size === 0) return places;
+  return places.map((p) => {
+    const to = p.city ? rename.get(`${p.countryCode ?? '??'}|${p.city}`) : undefined;
+    return to ? { ...p, city: to } : p;
+  });
+}
+
 /** Writes resolved city/region onto places (never touches places the resolver skipped). */
 export function applyCities(places: Place[], info: Map<string, CityInfo>): Place[] {
   return places.map((p) => {

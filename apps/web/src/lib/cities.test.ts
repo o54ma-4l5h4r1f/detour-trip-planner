@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Place } from '@detour/shared';
-import { applyCities, cityFromAddress, resolveCitiesLocal } from './cities';
+import { applyCities, cityFromAddress, damerauLevenshtein, resolveCitiesLocal, unifyCityVariants } from './cities';
 
 describe('cityFromAddress', () => {
   it('takes the province after the slash (Turkish style)', () => {
@@ -65,5 +65,44 @@ describe('resolveCitiesLocal', () => {
     const out = applyCities([p], new Map([['a', { city: 'Z', region: 'R' }]]));
     expect(out[0]).toMatchObject({ city: 'Z', region: 'R' });
     expect(p.city).toBeUndefined();
+  });
+});
+
+describe('unifyCityVariants', () => {
+  const at = (id: string, city: string, lat: number, lng: number, cc = 'XX'): Place => ({ ...mk(id, lat, lng), city, countryCode: cc });
+  const cities = (ps: Place[]) => unifyCityVariants(ps).map((p) => p.city);
+
+  it('damerau-levenshtein counts transpositions as one edit', () => {
+    expect(damerauLevenshtein('abcd', 'abdc')).toBe(1);
+    expect(damerauLevenshtein('kitten', 'sitting')).toBe(3);
+  });
+  it('merges spellings that differ by case, diacritics, punctuation or spacing; keeps the more frequent', () => {
+    const ps = [
+      at('a', 'Sampleköy Merkez', 40, 30),
+      at('b', 'Sampleköy Merkez', 40.01, 30),
+      at('c', 'SAMPLEKOY  MERKEZ', 40.02, 30.01),
+      at('d', 'Sample-Koy Merkez', 40.0, 30.02),
+    ];
+    expect(cities(ps)).toEqual(['Sampleköy Merkez', 'Sampleköy Merkez', 'Sampleköy Merkez', 'Sampleköy Merkez']);
+  });
+  it('merges a one-letter spelling variant of a long name close by', () => {
+    const ps = [at('a', 'Exampleville', 10, 10), at('b', 'Exampleville', 10.01, 10), at('c', 'Exampelville', 10.02, 10), at('d', 'Exampleviile', 10, 10.03)];
+    expect(cities(ps)).toEqual(['Exampleville', 'Exampleville', 'Exampleville', 'Exampleville']);
+  });
+  it('does not merge different short or different nearby towns', () => {
+    const ps = [at('a', 'Bursa', 40, 30), at('b', 'Bursar', 40.01, 30), at('c', 'Alanya', 40.02, 30), at('d', 'Alanja', 40.03, 30)];
+    expect(unifyCityVariants(ps)).toBe(ps);
+    const long = [at('a', 'Northfield Heights', 40, 30), at('b', 'Southfield Heights', 40.01, 30)];
+    expect(unifyCityVariants(long)).toBe(long);
+  });
+  it('does not merge the same spelling far apart or in another country', () => {
+    const far = [at('a', 'Exampleville', 10, 10), at('b', 'Exampelville', 11, 10)]; // ~111 km
+    expect(unifyCityVariants(far)).toBe(far);
+    const other = [at('a', 'Exampleville', 10, 10, 'AA'), at('b', 'Exampelville', 10.01, 10, 'BB')];
+    expect(unifyCityVariants(other)).toBe(other);
+  });
+  it('leaves placeholders alone', () => {
+    const ps = [at('a', 'Area 1', 10, 10), at('b', 'Area 2', 10.01, 10)];
+    expect(unifyCityVariants(ps)).toBe(ps);
   });
 });

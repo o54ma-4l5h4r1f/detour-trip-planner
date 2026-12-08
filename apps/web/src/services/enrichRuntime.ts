@@ -7,17 +7,19 @@ import { getPlaces } from './places';
 import { nominatimDetails } from './nominatimDetails';
 
 /**
- * `sessionStorage['detour:enrich']`: 'off' disables background lookups, 'on' enables them under browser automation
- * (automated browsers are off by default so unrelated tests never touch the public servers).
+ * Background lookups are on for everyone. The one opt-out is `?enrich=off` in the URL, read once at startup and
+ * remembered in sessionStorage['detour:enrich'] so later navigation within the session keeps it.
  */
-const disabled = (): boolean => {
+export function enrichDisabled(search: string = location.search): boolean {
+  let off = new URLSearchParams(search).get('enrich') === 'off';
   try {
-    const v = sessionStorage.getItem('detour:enrich');
-    return v === 'off' || (v !== 'on' && navigator.webdriver === true);
+    if (off) sessionStorage.setItem('detour:enrich', 'off');
+    else off = sessionStorage.getItem('detour:enrich') === 'off';
   } catch {
-    return false;
+    /* storage unavailable: the URL alone decides */
   }
-};
+  return off;
+}
 
 const provider: EnrichProvider = {
   reverseDetails: (ref, signal) => nominatimDetails(ref, signal),
@@ -47,7 +49,7 @@ let wired = false;
 
 /** Call once after hydrate(). Starts working on whatever the session already holds and follows changes. */
 export function startEnrichment(): void {
-  if (wired || disabled()) return;
+  if (wired || enrichDisabled()) return;
   wired = true;
   const e = getEnricher();
   let timer: ReturnType<typeof setTimeout> | undefined;

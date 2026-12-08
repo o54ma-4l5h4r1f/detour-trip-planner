@@ -98,7 +98,8 @@ describe('applyEnrichment and the plan', () => {
     const order = S().assignments.map((a) => a.placeIds);
     S().applyEnrichment({ city: ps.map((p) => ({ id: p.id, geo: { city: 'Newtown' } })) });
     expect(S().cities).toEqual({ 'AA|Newtown': true });
-    expect(S().scopeKey).toBe(key);
+    expect(S().scopeKey).not.toBe(key); // the key carries the selection flags, which moved with the rename
+    expect(S().scopeKey).toContain('AA|Newtown');
     S().setStep('explore');
     S().setStep('plan');
     expect(S().assignments.map((a) => a.placeIds)).toEqual(order);

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FILTERS, normalizeFilters, type DiscoverFilters } from './filters';
 import {
   annotate,
+  samePlace,
   applyFilters,
   cleanCandidates,
   effectiveSort,
@@ -55,6 +56,35 @@ describe('junk filter and dedupe', () => {
     ];
     const rows = annotate(cleanCandidates(list), sv, CENTER);
     expect(rows.map((r) => r.saved?.id ?? null)).toEqual(['cid:1', null, null, 'osm:node/77']);
+  });
+});
+
+describe('samePlace', () => {
+  const base = { lat: 41, lng: 29 };
+  const off = (m: number) => ({ lat: base.lat + m / 111_195, lng: base.lng });
+  it.each([
+    ['Hagia Sophia Grand Mosque', 'Hagia Sophia', 41],
+    ['Çiçek Test Lokantası', 'Cicek Test Lokantasi', 60],
+    ['The Harbour Cafe', 'harbour cafe', 70],
+    ['Sample Museum of Art', 'Sample Museum', 30],
+    ['Sample Tower', 'Sample Tower (Observation Deck)', 10],
+  ])('merges %s / %s at %i m', (a, b, m) => expect(samePlace(a, base, b, off(m))).toBe(true));
+  it.each([
+    ['Cafe Aroma', 'Cafe Luna', 30],
+    ['Cafe Aroma', 'Cafe Luna', 10],
+    ['Blue Mosque', 'Red Mosque', 20],
+    ['Sample Museum', 'Sample Museum', 120],
+    ['Hagia Sophia Grand Mosque', 'Hagia Sophia', 200],
+    ['Bakery Aroma', 'Bakery Luna', 15],
+    ['Mosque', 'Blue Mosque', 40],
+  ])('keeps %s / %s at %i m apart', (a, b, m) => expect(samePlace(a, base, b, off(m))).toBe(false));
+  it('annotates the live example as already saved', () => {
+    const rows = annotate(
+      cleanCandidates([det({ name: 'Hagia Sophia', coords: at(0.5) }), det({ name: 'Corner Cafe', coords: at(0.53) })]),
+      [saved({ id: 'cid:9', name: 'Hagia Sophia Grand Mosque', coords: at(0.5 + 0.041) }), saved({ id: 'cid:8', name: 'Quiet Cafe', coords: at(0.5 + 0.0) })],
+      CENTER,
+    );
+    expect(rows.map((r) => r.saved?.id ?? null)).toEqual(['cid:9', null]);
   });
 });
 

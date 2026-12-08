@@ -1,5 +1,5 @@
 import { CATEGORY_LABEL, fmtTime, haversineM, type LatLng, type Place, type WeeklyHours } from '@detour/shared';
-import { opensAfter21, type PlaceDetails, type PlacesCapabilities, type SourceStatus } from '@detour/providers';
+import { foldText, MATCH_MIN_NAME, nameSimilarity, opensAfter21, significantTokens, type PlaceDetails, type PlacesCapabilities, type SourceStatus } from '@detour/providers';
 import { normalize, matchesQuery } from '../../lib/search';
 import { estimateLeg, type LegSource } from './legs';
 import type { DiscoverFilters, SortKey } from './filters';
@@ -15,7 +15,7 @@ export interface Row extends Cand {
   /** Provider id (`wd:Q12506` for anything with a Wikidata id, else `osm:node/123`). */
   id: string;
   distM: number;
-  /** The saved or added place this result duplicates (same id, or same name within 80 m). */
+  /** The saved or added place this result duplicates (same id, or a matching name close by: see samePlace). */
   saved: Place | null;
 }
 
@@ -49,21 +49,38 @@ export function cleanCandidates(raw: readonly PlaceDetails[]): Cand[] {
 }
 
 export const SAME_PLACE_M = 80;
+/** Within this distance a weaker name similarity is enough. */
+export const CLOSE_PLACE_M = 25;
+/** Similarity that is enough on its own when the pins are almost on top of each other. */
+export const CLOSE_MIN_SIMILARITY = 0.4;
 
-/** Distance from the stay and the saved place each result duplicates (same id, or same name within 80 m). */
+/**
+ * Is a candidate the same place as a saved one? Within 80 m AND (equal normalised names, or one name's significant
+ * tokens contained in the other's, or a confident similarity); within 25 m a weaker similarity suffices.
+ */
+export function samePlace(aName: string, a: LatLng, bName: string, b: LatLng): boolean {
+  const d = haversineM(a, b);
+  if (d > SAME_PLACE_M) return false;
+  if (foldText(aName) === foldText(bName) || normalize(aName) === normalize(bName)) return true;
+  const ta = significantTokens(aName);
+  const tb = significantTokens(bName);
+  if (ta.length === 0 || tb.length === 0) return false; // only category-like words ("Mosque") are no evidence
+  const [small, big] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  if (small.every((t) => big.includes(t))) return true;
+  // each side has a distinctive word the other lacks ("Blue Mosque" / "Red Mosque", "Cafe Aroma" / "Cafe Luna"): different places
+  const lacks = (x: readonly string[], y: readonly string[]) => x.some((t) => !y.some((u) => u === t || nameSimilarity(t, u) >= 0.6));
+  if (lacks(ta, tb) && lacks(tb, ta)) return false;
+  const sim = nameSimilarity(aName, bName);
+  return sim >= MATCH_MIN_NAME || (d <= CLOSE_PLACE_M && sim >= CLOSE_MIN_SIMILARITY);
+}
+
+/** Distance from the stay and the saved place each result duplicates (same id, or the same place by name and distance). */
 export function annotate(cands: readonly Cand[], saved: readonly Place[], center: LatLng): Row[] {
   const byId = new Map(saved.map((p) => [p.id, p]));
-  const byName = new Map<string, Place[]>();
-  for (const p of saved) {
-    const k = normalize(p.name);
-    if (!k || !p.coords) continue;
-    const g = byName.get(k);
-    if (g) g.push(p);
-    else byName.set(k, [p]);
-  }
+  const located = saved.filter((p) => p.coords && p.name.trim());
   return cands.map((c) => {
-    let hit: Place | null = byId.get(c.d.placeId) ?? null;
-    if (!hit) hit = byName.get(normalize(c.d.name))?.find((p) => p.coords && haversineM(p.coords, c.coords) <= SAME_PLACE_M) ?? null;
+    const hit =
+      byId.get(c.d.placeId) ?? located.find((p) => haversineM(p.coords!, c.coords) <= SAME_PLACE_M && samePlace(p.name, p.coords!, c.d.name, c.coords)) ?? null;
     return { ...c, id: c.d.placeId, distM: haversineM(center, c.coords), saved: hit };
   });
 }

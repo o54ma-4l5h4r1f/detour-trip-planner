@@ -5,9 +5,8 @@ import { mockApis, takeout } from './mocks';
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
 
-// these specs exercise the background lookups: enabled here, mocked at the network level
+// these specs exercise the background lookups (on by default), mocked at the network level
 test.use({ viewport: { width: 1440, height: 900 } });
-test.beforeEach(({ page }) => page.addInitScript(() => sessionStorage.setItem('detour:enrich', 'on')));
 
 const status = (page: Page) => page.getByTestId('enrich-status');
 const row = (page: Page, name: string) => page.locator('.prow', { hasText: name });

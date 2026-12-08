@@ -26,6 +26,7 @@ export {
   createReverseGeocoder,
   parseNominatim,
   setGeocodeSpacing,
+  throttled,
   type GeocodeOptions,
   type GeocodePoint,
   type ReverseBatchResult,
@@ -72,7 +73,7 @@ export {
 } from './osm/tags';
 export { parseOpeningHours } from './osm/openingHours';
 export { OverpassClient, OVERPASS_MIRRORS, type OverpassOptions } from './osm/overpass';
-export { bestNameScore, nameSimilarity, pickBest } from './osm/match';
+export { bestNameScore, foldText, MATCH_MIN_NAME, nameSimilarity, pickBest, significantTokens } from './osm/match';
 export { commonsFileUrl, resizePhotoUrl } from './osm/photos';
 export type { PlacesCapabilities } from './places/types';
 export {

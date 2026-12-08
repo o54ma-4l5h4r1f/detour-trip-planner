@@ -13,7 +13,7 @@ import { buildPopup } from './popup';
 import { PlanLayer, planFitPoints } from './planLayer';
 import { getEngine } from '../state/engine';
 import { planDayOf } from '../state/tripSelectors';
-import { setMap } from './mapRegistry';
+import { disposeMap, isMapAlive, setMap } from './mapRegistry';
 
 declare global {
   interface Window {
@@ -118,10 +118,13 @@ export function MapView() {
     borders.current = new BorderLayer(map, (cc) => useStore.getState().toggleCountry(cc));
     window.__detourMap = {
       drawn: () => pins.current?.drawn ?? 0,
-      zoom: () => map.getZoom(),
       planLines: () => planLayer.current?.lines ?? 0,
       realLegs: () => planLayer.current?.realLegs ?? 0,
-      center: () => [map.getCenter().lat, map.getCenter().lng],
+      zoom: () => (isMapAlive(map) ? map.getZoom() : 0),
+      center: () => {
+        const c = isMapAlive(map) ? map.getCenter() : { lat: 0, lng: 0 };
+        return [c.lat, c.lng];
+      },
     };
     // world.json is large: fetch after first paint
     const t = setTimeout(() => {
@@ -131,12 +134,15 @@ export function MapView() {
     }, 50);
     return () => {
       clearTimeout(t);
+      mapRef.current = null;
+      popup.current = null;
+      delete window.__detourMap;
       setMap(null);
       pins.current?.destroy();
       planLayer.current?.destroy();
       borders.current?.destroy();
-      map.remove();
-      mapRef.current = null;
+      pins.current = planLayer.current = borders.current = null;
+      disposeMap(map);
     };
   }, []);
 
@@ -212,6 +218,7 @@ export function MapView() {
     const map = mapRef.current;
     if (!map || !planning) return;
     const t = setTimeout(() => {
+      if (!isMapAlive(map)) return;
       const st = useStore.getState();
       let pts: Array<[number, number]> = st.plan ? planFitPoints({ plan: st.plan, places: st.places, stays: st.stays, view: st.planView }) : [];
       if (!pts.length) {
@@ -288,16 +295,15 @@ export function MapView() {
       .filter((p) => p.coords)
       .map((p) => [p.coords!.lat, p.coords!.lng] as [number, number]);
     if (!pts.length) return;
-    const t = setTimeout(
-      () =>
-        map.flyToBounds(pts, {
-          paddingTopLeft: [panelPad(), 100],
-          paddingBottomRight: [70, 60],
-          maxZoom: 15,
-          duration: 0.7,
-        }),
-      60,
-    );
+    const t = setTimeout(() => {
+      if (!isMapAlive(map)) return;
+      map.flyToBounds(pts, {
+        paddingTopLeft: [panelPad(), 100],
+        paddingBottomRight: [70, 60],
+        maxZoom: 15,
+        duration: 0.7,
+      });
+    }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey]);
@@ -305,7 +311,7 @@ export function MapView() {
   // fly to a place chosen in the list
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !focusPlace) return;
+    if (!isMapAlive(map) || !focusPlace) return;
     const pl = useStore.getState().places.find((p) => p.id === focusPlace.id);
     if (!pl?.coords) return;
     showPopupRef.current(pl);
@@ -318,7 +324,8 @@ export function MapView() {
   }, [focusPlace]);
 
   useEffect(() => {
-    mapRef.current?.closePopup();
+    const map = mapRef.current;
+    if (isMapAlive(map)) map.closePopup();
   }, [visible, step]);
 
   void scopeIds;

@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { isMapAlive } from './mapRegistry';
 import { stayNodeId, type Leg, type LatLng, type Place, type PlanResult, type Settings, type Stay } from '@detour/shared';
 import type { RouteGeometryStore } from '../engine';
 import { dayColour } from '../lib/constants';
@@ -75,7 +76,10 @@ export class PlanLayer {
     this.pins.addTo(this.map);
   }
 
+  private dead = false;
+
   destroy(): void {
+    this.dead = true;
     this.clear();
     this.rings.remove();
     this.routes.remove();
@@ -103,6 +107,7 @@ export class PlanLayer {
   }
 
   update(data: PlanLayerData): void {
+    if (this.dead || !isMapAlive(this.map)) return;
     this.data = data;
     this.abort?.abort();
     this.abort = new AbortController();
@@ -224,14 +229,14 @@ export class PlanLayer {
   /** Fetch real geometry (visible day first) and swap it in, without refitting the map. */
   private loadGeometry(signal: AbortSignal): void {
     const d = this.data;
-    if (!d || signal.aborted) return;
+    if (!d || signal.aborted || this.dead) return;
     const focus = typeof d.view === 'number' ? d.view : -1;
     const legs = this.legs()
       .filter((l) => !d.routes.peek(l.leg.mode, l.from, l.to).real)
       .sort((a, b) => Number(b.day === focus) - Number(a.day === focus));
     for (const l of legs) {
       void d.routes.load(l.leg.mode, l.from, l.to, signal).then((g) => {
-        if (g.real) this.scheduleRedraw();
+        if (g.real && !this.dead) this.scheduleRedraw();
       });
     }
   }
@@ -240,7 +245,7 @@ export class PlanLayer {
     if (this.redrawTimer) return;
     this.redrawTimer = setTimeout(() => {
       this.redrawTimer = undefined;
-      if (this.data) this.drawRoutes();
+      if (this.data && !this.dead && isMapAlive(this.map)) this.drawRoutes();
     }, 120);
   }
 }

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FIXTURE, SYNTH, upload } from './helpers';
+import { FIXTURE, SYNTH, upload, QUIET } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -560,7 +560,7 @@ test.describe('discover (real network)', () => {
   test('big-city stay, no mocks: report what happens', async ({ page }) => {
     const reqs: string[] = [];
     page.on('request', (r) => /interpreter|wikidata|wikipedia|wikimedia|nominatim/.test(r.url()) && reqs.push(new URL(r.url()).host));
-    await page.goto('./');
+    await page.goto(QUIET);
     await page.waitForURL(/#\/import/);
     await page.locator('#file').setInputFiles(FIXTURE);
     await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });

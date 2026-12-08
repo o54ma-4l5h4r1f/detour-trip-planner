@@ -245,3 +245,79 @@ describe('hydrate', () => {
     expect(S().stays).toHaveLength(1);
   });
 });
+
+describe('scope stability', () => {
+  const mixed = (): Place[] => places(12).map((p, i) => ({ ...p, category: i < 6 ? ('food' as const) : ('culture' as const) }));
+  const inTrip = (): string[] => [...S().assignments.flatMap((a) => a.placeIds), ...S().leftover];
+  const openFood = () => {
+    S().loadImport(mixed(), [], stats);
+    S().toggleCountry('AA');
+    S().toggleCategory('food');
+    S().setStep('setup');
+  };
+
+  it('a type change under an active type filter keeps the place and the manual edits', () => {
+    openFood();
+    expect(inTrip().sort()).toEqual(['p0', 'p1', 'p2', 'p3', 'p4', 'p5']);
+    S().setStep('plan');
+    const first = S().assignments.flatMap((a) => a.placeIds)[0]!;
+    S().movePlaceTo('p5', 0);
+    const stay = S().stays[0];
+    const order = S().assignments.map((a) => [...a.placeIds]);
+    expect(S().manualEdits).toBe(true);
+    S().setStep('explore');
+    S().setCategory(first, 'culture'); // no longer matches the filter
+    S().setStep('plan');
+    expect(inTrip()).toContain(first);
+    expect(S().stays[0]).toEqual(stay);
+    expect(S().assignments.map((a) => [...a.placeIds])).toEqual(order);
+    expect(S().manualEdits).toBe(true);
+    expect(S().plan?.assignments.flatMap((a) => a.placeIds)).toContain(first);
+  });
+
+  it('a place arriving in the scope through a type change goes to "didn\'t fit" and nothing else moves', () => {
+    openFood();
+    S().setStep('plan');
+    S().movePlaceTo('p5', 0);
+    const order = S().assignments.map((a) => [...a.placeIds]);
+    S().setStep('explore');
+    S().setCategory('p8', 'food');
+    S().setStep('plan');
+    expect(S().leftover).toContain('p8');
+    expect(S().assignments.map((a) => [...a.placeIds])).toEqual(order);
+  });
+
+  it('an explicit filter change keeps stays and locks, drops places that left, queues new ones', () => {
+    openFood();
+    S().toggleLock(0);
+    const stay = S().stays[0];
+    const kept = [...S().assignments[0]!.placeIds];
+    S().setStep('explore');
+    S().toggleCategory('culture'); // food + culture
+    S().setStep('setup');
+    expect(S().stays[0]).toEqual(stay);
+    expect(S().assignments[0]!.locked).toBe(true);
+    expect(S().assignments[0]!.placeIds).toEqual(kept);
+    expect(inTrip().sort()).toEqual(places(12).map((p) => p.id).sort());
+
+    S().setStep('explore');
+    S().toggleCategory('food'); // culture only
+    S().setStep('setup');
+    expect(S().stays[0]).toEqual(stay);
+    expect(S().assignments[0]!.locked).toBe(true);
+    expect(inTrip().sort()).toEqual(['p10', 'p11', 'p6', 'p7', 'p8', 'p9']);
+  });
+
+  it('a hand-edited plan is only re-timed when the selection changes', () => {
+    openFood();
+    S().setStep('plan');
+    S().movePlaceTo('p5', 0);
+    const day0 = [...S().assignments[0]!.placeIds];
+    S().setStep('explore');
+    S().toggleCategory('culture');
+    S().setStep('plan');
+    expect(S().manualEdits).toBe(true);
+    expect(S().assignments[0]!.placeIds).toEqual(day0);
+    expect(S().leftover).toEqual(expect.arrayContaining(['p6', 'p7']));
+  });
+});

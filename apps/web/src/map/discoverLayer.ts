@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { isMapAlive } from './mapRegistry';
 import type { LatLng, Place } from '@detour/shared';
 import { iconSvg } from '../lib/icons';
 import { bandDots, type Row } from '../screens/discover/model';
@@ -47,7 +48,13 @@ export class DiscoverLayer {
     map.on('moveend', this.render);
   }
 
+  private dead = false;
+  private get live(): boolean {
+    return !this.dead && isMapAlive(this.map);
+  }
+
   destroy(): void {
+    this.dead = true;
     clearTimeout(this.panTimer);
     this.map.off('moveend', this.render);
     this.ring.remove();
@@ -55,6 +62,7 @@ export class DiscoverLayer {
   }
 
   update(d: DiscoverDraw): void {
+    if (!this.live) return;
     this.d = d;
     this.ring.clearLayers();
     const ink = cssVar('--ink');
@@ -83,6 +91,7 @@ export class DiscoverLayer {
 
   private render = (): void => {
     const d = this.d;
+    if (!this.live) return;
     this.pins.clearLayers();
     this.pills = 0;
     if (!d) return;
@@ -112,6 +121,7 @@ export class DiscoverLayer {
 
   /** Frame the radius around the stay, clear of the panel on the left. */
   fit(stay: LatLng, radiusKm: number): void {
+    if (!this.live) return;
     const r = radiusKm / 111;
     const k = 1 / Math.cos((stay.lat * Math.PI) / 180);
     const panel = document.getElementById('panel');
@@ -129,6 +139,7 @@ export class DiscoverLayer {
   /** Pan so the pin sits centred between the left panel and the detail sheet. */
   panToCentre(at: LatLng): void {
     clearTimeout(this.panTimer);
+    if (!this.live) return;
     const wait = this.flyingUntil - Date.now();
     if (wait > 0) {
       this.panTimer = setTimeout(() => this.panToCentre(at), wait + 30);

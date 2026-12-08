@@ -270,15 +270,22 @@ export function plannerTariff(
   return tariffFor(first ? stayCountry(first, places) : undefined, userCurrency, fxRates);
 }
 
-/** Currency formatting: whole units from 10 up (and for 0-decimal currencies), cents below. */
+/**
+ * The one money rule for every displayed amount (totals, per-day costs, legs, budget):
+ * - currencies without minor units (JPY, KRW...) never show decimals;
+ * - otherwise whole units from 10 up, and at most 2 decimals below 10 ("$7.43", "$3.50").
+ * `locale` defaults to the browser's, so every screen formats alike.
+ */
 export function formatMoney(amount: number, currency: string, locale?: string): string {
-  const abs = Math.abs(amount);
-  const digits = abs >= 10 ? 0 : 2;
+  const loc = locale ?? (typeof navigator === 'undefined' ? undefined : navigator.language);
   try {
-    return new Intl.NumberFormat(locale, {
+    const minor = new Intl.NumberFormat(loc, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+    const cents = Math.round(Math.abs(amount) * 100) / 100;
+    const digits = minor === 0 || cents >= 10 ? 0 : 2;
+    return new Intl.NumberFormat(loc, {
       style: 'currency',
       currency,
-      minimumFractionDigits: digits === 0 ? 0 : undefined,
+      minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     }).format(amount);
   } catch {

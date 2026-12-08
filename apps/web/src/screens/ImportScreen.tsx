@@ -75,6 +75,13 @@ export function ImportScreen() {
               </span>
             </li>
           </ol>
+          <p className="mute">
+            To add place types, opening hours, photos and routes, place names and coordinates are sent to public map services
+            (OpenStreetMap, Wikipedia).{' '}
+            <a href="https://github.com/o54ma-4l5h4r1f/detour-trip-planner#privacy" target="_blank" rel="noopener">
+              Details
+            </a>
+          </p>
         </div>
         <div className="drop">
           <SharedTripCard />

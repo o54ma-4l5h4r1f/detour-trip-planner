@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import { mockApis, takeout } from './mocks';
+import { QUIET, quietUrl } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -22,7 +23,7 @@ async function fresh(browser: Browser, baseURL: string | undefined): Promise<{ c
 }
 
 async function makePlan(page: Page): Promise<void> {
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.locator('#file').setInputFiles(takeout());
   await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
   await turkey(page).click();
@@ -91,7 +92,7 @@ test('export to a file, open it in a new browser: identical plan', async ({ brow
 
   // a brand-new browser context: import the file on the Import screen
   const b = await fresh(browser, baseURL);
-  await b.page.goto('./');
+  await b.page.goto(QUIET);
   await b.page.locator('#file').setInputFiles(path);
   await expect(b.page.getByTestId('plan-day').first()).toBeVisible({ timeout: 20_000 });
   expect(await signature(b.page)).toEqual(want);
@@ -126,7 +127,7 @@ test('share link: copy, open elsewhere, confirm, identical plan, fragment cleare
   await a.ctx.close();
 
   const b = await fresh(browser, baseURL);
-  await b.page.goto(url);
+  await b.page.goto(quietUrl(url));
   const card = b.page.getByTestId('share-confirm');
   await expect(card).toContainText('Open shared trip?');
   await expect(card).toContainText(/\d+ places · 3 days in /);
@@ -143,7 +144,7 @@ test('share link: copy, open elsewhere, confirm, identical plan, fragment cleare
 
   // "Ignore" leaves everything alone
   const c = await fresh(browser, baseURL);
-  await c.page.goto(url);
+  await c.page.goto(quietUrl(url));
   await c.page.getByTestId('share-confirm').getByRole('button', { name: 'Ignore' }).click();
   await expect(c.page.getByTestId('share-confirm')).toHaveCount(0);
   await expect(c.page.locator('#dz')).toBeVisible();
@@ -153,7 +154,7 @@ test('share link: copy, open elsewhere, confirm, identical plan, fragment cleare
 
 test('a corrupt link shows an error and the app still works', async ({ browser, baseURL }) => {
   const a = await fresh(browser, baseURL);
-  await a.page.goto('./#t=AAAAnotavalidpayload');
+  await a.page.goto(QUIET + '#t=AAAAnotavalidpayload');
   await expect(a.page.getByTestId('share-error')).toContainText('Couldn’t open that shared link');
   await a.page.screenshot({ path: `${SHOTS}/share-error-light-1440.png` });
   await a.page.getByTestId('share-error').getByRole('button', { name: 'Dismiss' }).click();
@@ -164,7 +165,7 @@ test('a corrupt link shows an error and the app still works', async ({ browser, 
 
 test('start over asks first and leaves sessionStorage empty', async ({ browser, baseURL }) => {
   const a = await fresh(browser, baseURL);
-  await a.page.goto('./');
+  await a.page.goto(QUIET);
   await a.page.locator('#file').setInputFiles(takeout());
   await expect(a.page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
   await a.page.waitForTimeout(500);
@@ -188,7 +189,7 @@ for (const width of [1150, 900]) {
   test(`top bar with the Trip menu stays on one line at ${width}px`, async ({ browser, baseURL }) => {
     const a = await fresh(browser, baseURL);
     await a.page.setViewportSize({ width, height: 800 });
-    await a.page.goto('./');
+    await a.page.goto(QUIET);
     await a.page.locator('#file').setInputFiles(takeout());
     await expect(a.page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
     const m = await a.page.evaluate(() => {

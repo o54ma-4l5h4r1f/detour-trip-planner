@@ -120,6 +120,14 @@ export interface Place {
   priceLevel?: number;
   /** Photo references resolvable through the worker: `/api/photo/<ref>`. */
   photos?: string[];
+  /** Official website (http/https only), from enrichment. */
+  website?: string;
+  /** Wikipedia article tag, `<lang>:<title>`. */
+  wikipedia?: string;
+  /** Wikidata item id (`Q123`). */
+  wikidata?: string;
+  /** Commons file page URLs for the photos, same order. */
+  photoCredits?: string[];
 }
 
 // ───────────────────────── Trip setup ─────────────────────────

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FIXTURE } from './helpers';
+import { FIXTURE, QUIET } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -11,7 +11,7 @@ const live = (page: Page) => page.locator('#live');
 const countryRow = (page: Page) => page.locator('.crow').filter({ hasText: /Türkiye|Turkey/ }).first();
 
 async function openSetup(page: Page): Promise<void> {
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.locator('#file').setInputFiles(FIXTURE);
   await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.crow')).toHaveCount(8);

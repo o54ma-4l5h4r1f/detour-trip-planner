@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
-import { FIXTURE, SYNTH, upload } from './helpers';
+import { FIXTURE, SYNTH, upload, QUIET } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -8,7 +8,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 const rows = (page: import('@playwright/test').Page) => page.locator('.crow');
 
 test('fixture: countries, border, cities, type filter, screenshots', async ({ page }) => {
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.screenshot({ path: `${SHOTS}/import-light-1440.png` });
   await page.locator('#file').setInputFiles(FIXTURE);
   await expect(page.locator('.note.ok')).toContainText('18 without coordinates');
@@ -64,7 +64,7 @@ test('fixture: countries, border, cities, type filter, screenshots', async ({ pa
   await page.locator('.tbtn', { hasText: 'Light mode' }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${SHOTS}/explore-light-900.png` });
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.screenshot({ path: `${SHOTS}/import-light-900.png` });
   await page.locator('.tbtn', { hasText: 'Light mode' }).waitFor({ state: 'detached' }).catch(() => undefined);
 });
@@ -111,20 +111,20 @@ test('a brand-new browser context starts empty on Import', async ({ page, browse
   await page.waitForTimeout(600);
   const ctx = await browser.newContext();
   const p2 = await ctx.newPage();
-  await p2.goto(page.url().split('#')[0] ?? './');
+  await p2.goto(page.url().split('#')[0] ?? QUIET);
   await expect(p2.locator('.dz')).toBeVisible();
   await expect(p2.locator('#panel')).toHaveCount(0);
   await ctx.close();
 });
 
 test('invalid file shows a clear error', async ({ page }) => {
-  await page.goto('./');
+  await page.goto(QUIET);
   await page.locator('#file').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"hello":1}') });
   await expect(page.locator('[role=alert]')).toContainText(/GeoJSON|Takeout/);
 });
 
 test('?synthetic=600 renders clusters and stays windowed', async ({ page }) => {
-  await page.goto('./?synthetic=600');
+  await page.goto(QUIET + '&synthetic=600');
   await expect(page.locator('#panel .card')).toBeVisible();
   await expect(page.locator('.cluster').first()).toBeVisible({ timeout: 15_000 });
   const drawn = await page.evaluate(() => window.__detourMap?.drawn() ?? 0);

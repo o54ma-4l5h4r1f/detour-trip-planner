@@ -92,9 +92,55 @@ export const emptyTrip = (): TripFields & TripUi => ({
   announce: '',
 });
 
-/** Places the trip plans: the selection, with coordinates, minus hotels (they are stays, not stops). */
-export const tripPlaces = (s: SelectionState): Place[] => selectScope(s).filter((p) => p.coords && p.category !== 'stay');
-export const scopeKeyOf = (s: SelectionState): string => selectScope(s).map((p) => p.id).join();
+type TripMembers = Partial<Pick<TripFields, 'assignments' | 'leftover'>>;
+
+/** Ids the trip currently holds: in a day or in "didn't fit". */
+const idsInTrip = (s: TripMembers): Set<string> => new Set([...(s.assignments ?? []).flatMap((a) => a.placeIds), ...(s.leftover ?? [])]);
+
+/** Mapped, non-hotel places of the selection. */
+const scopedTripPlaces = (s: SelectionState): Place[] => selectScope(s).filter((p) => p.coords && p.category !== 'stay');
+
+/**
+ * Places the trip plans: the selection, with coordinates, minus hotels (they are stops' neighbours, not stops) - plus
+ * every place already in the trip, so a place whose type changed under an active type filter stays where it is.
+ * (Leaving the trip takes an explicit selection change: see reconcileScope.)
+ */
+export const tripPlaces = (s: SelectionState & TripMembers): Place[] => {
+  const held = idsInTrip(s);
+  if (held.size === 0) return scopedTripPlaces(s);
+  const inScope = new Set(scopedTripPlaces(s).map((p) => p.id));
+  return s.places.filter((p) => p.coords && p.category !== 'stay' && (inScope.has(p.id) || held.has(p.id)));
+};
+
+/** What the user picked: country, city and type flags (not which places that happens to include). */
+const selectionSig = (s: SelectionState): string => {
+  const on = (m: Record<string, boolean | undefined>): string => Object.keys(m).filter((k) => m[k]).sort().join(',');
+  return `${on(s.countries)};${on(s.cities)};${on(s.cats)}`;
+};
+const SIG_SEP = '#';
+export const scopeKeyOf = (s: SelectionState): string => `${selectionSig(s)}${SIG_SEP}${selectScope(s).map((p) => p.id).join()}`;
+
+/**
+ * The trip arrangement for a changed scope, keeping what is still valid.
+ * - same selection flags (a place only changed type, or arrived/left through enrichment): nothing leaves the trip;
+ *   new members of the scope go to "didn't fit";
+ * - explicit selection change: places that left the scope are removed from their day, new ones go to "didn't fit",
+ *   everything else (order, locks, stays) is kept.
+ */
+export function reconcileScope(
+  s: SelectionState & Pick<TripFields, 'assignments' | 'leftover' | 'scopeKey'>,
+): { assignments: DayAssignment[]; leftover: string[]; added: string[] } {
+  const e = getEngine();
+  let arr = { assignments: s.assignments, leftover: s.leftover };
+  const soft = s.scopeKey.startsWith(`${selectionSig(s)}${SIG_SEP}`);
+  const scope = new Set(scopedTripPlaces(s).map((p) => p.id));
+  const exists = new Set(s.places.filter((p) => p.coords && p.category !== 'stay').map((p) => p.id));
+  const held = idsInTrip(s);
+  for (const id of held) if (!exists.has(id) || (!soft && !scope.has(id))) arr = e.removePlace(arr, id);
+  const added = [...scope].filter((id) => !held.has(id));
+  for (const id of added) arr = e.addToLeftover(arr, id);
+  return { ...arr, added };
+}
 
 export const tripStateOf = (s: State): TripState => ({
   places: tripPlaces(s),
@@ -185,7 +231,7 @@ function runReplan(set: SetFn, get: GetFn, patch: Partial<TripFields>): void {
   const cur = get();
   const days = (patch.settings ?? cur.settings).days;
   const stays = clampStays(patch.stays ?? cur.stays, days);
-  const places = tripPlaces(cur);
+  const places = tripPlaces({ ...cur, assignments: patch.assignments ?? cur.assignments, leftover: patch.leftover ?? cur.leftover });
   const settings = priced(patch.settings ?? cur.settings, stays, cur.places);
   if (!stays.length) {
     set({ ...patch, stays, settings, plan: null, assignments: [], leftover: [], hold: [], manualEdits: false });
@@ -270,6 +316,19 @@ export function createTripSlice(set: SetFn, get: GetFn): TripActions {
       const scope = selectScope(s);
       if (!scope.length) return;
       const key = scopeKeyOf(s);
+      if (s.stays.length && s.scopeKey !== key && s.scopeKey) {
+        // the selection moved on: keep stays, locks and every assignment that is still valid
+        const r = reconcileScope(s);
+        const hold = [...new Set([...s.hold.filter((id) => r.leftover.includes(id)), ...r.added])];
+        const patchTo = { scopeKey: key, assignments: r.assignments, leftover: r.leftover, hold };
+        if (s.manualEdits) {
+          set(patchTo);
+          reschedule(set, get);
+          startRefine(set, get);
+          askRates(set, get);
+        } else runReplan(set, get, patchTo);
+        return;
+      }
       if (s.scopeKey !== key || !s.stays.length) {
         const places = tripPlaces(s);
         const st = defaultStay(places.length ? places : scope);
