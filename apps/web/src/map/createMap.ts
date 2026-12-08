@@ -1,7 +1,64 @@
 import L from 'leaflet';
 
-/** Same tile source as the design prototype; light/dark look is a CSS filter (`--tiles`). */
-export const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+interface TileSource {
+  url: string;
+  attribution: string;
+  subdomains?: string;
+  maxZoom: number;
+}
+
+/**
+ * Public, keyless raster tile servers, tried in order. The light/dark look is a CSS
+ * filter (`--tiles`), so one source serves both themes. If a source starts failing
+ * (blocked referrer, outage) the map switches to the next one.
+ */
+export const TILE_SOURCES: TileSource[] = [
+  {
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '© OpenStreetMap contributors © CARTO',
+    subdomains: 'abcd',
+    maxZoom: 20,
+  },
+  {
+    url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19,
+  },
+  {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19,
+  },
+];
+
+/** Tile errors tolerated before moving to the next source. */
+const ERROR_LIMIT = 4;
+
+function addTiles(map: L.Map, index: number): void {
+  const src = TILE_SOURCES[index];
+  if (!src) return;
+  const layer = L.tileLayer(src.url, {
+    attribution: src.attribution,
+    maxZoom: src.maxZoom,
+    subdomains: src.subdomains ?? 'abc',
+    referrerPolicy: 'strict-origin-when-cross-origin',
+  });
+  let errors = 0;
+  let loaded = 0;
+  layer.on('tileload', () => {
+    loaded += 1;
+  });
+  layer.on('tileerror', () => {
+    errors += 1;
+    // Only give up on a source that is mostly failing, not on a single missing tile.
+    if (errors >= ERROR_LIMIT && errors > loaded && index + 1 < TILE_SOURCES.length) {
+      layer.off();
+      map.removeLayer(layer);
+      addTiles(map, index + 1);
+    }
+  });
+  layer.addTo(map);
+}
 
 export function createMap(el: HTMLElement): L.Map {
   const map = L.map(el, { zoomControl: false, worldCopyJump: true, minZoom: 2 }).setView([28, 45], 3);
@@ -12,11 +69,7 @@ export function createMap(el: HTMLElement): L.Map {
       zoomOutTitle: 'Zoom out',
     })
     .addTo(map);
-  L.tileLayer(TILE_URL, {
-    attribution: '© OpenStreetMap contributors',
-    maxZoom: 19,
-    referrerPolicy: 'strict-origin-when-cross-origin',
-  }).addTo(map);
+  addTiles(map, 0);
   map.attributionControl.setPrefix(false);
   map.getContainer().setAttribute('aria-label', 'Map of your saved places');
   return map;
