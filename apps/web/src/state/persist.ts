@@ -1,4 +1,4 @@
-import { useStore, type PersistedState, type State, type Theme } from './store';
+import { TRIP_STEPS, useStore, type PersistedState, type State, type Theme } from './store';
 
 /** Bump when the persisted shape changes incompatibly. */
 export const STORAGE_KEY = 'detour:state:v1';
@@ -12,6 +12,14 @@ const pick = (s: State): Omit<PersistedState, 'theme'> => ({
   cities: s.cities,
   cats: s.cats,
   stayCandidates: s.stayCandidates,
+  stays: s.stays,
+  settings: s.settings,
+  assignments: s.assignments,
+  leftover: s.leftover,
+  dwellOverrides: s.dwellOverrides,
+  hold: s.hold,
+  scopeKey: s.scopeKey,
+  manualEdits: s.manualEdits,
   pinMode: s.pinMode,
   step: s.step,
 });
@@ -46,6 +54,9 @@ export function hydrate(): void {
     /* private mode / blocked or corrupt storage: start empty */
   }
   useStore.setState({ hydrated: true, theme: readTheme() ?? useStore.getState().theme });
+  // the plan is derived: rebuild it from the saved settings, stays and order
+  const st = useStore.getState();
+  if (TRIP_STEPS.includes(st.step)) st.ensureTrip();
 }
 
 export function startPersisting(): void {

@@ -5,6 +5,8 @@ export interface PopupHandlers {
   onMustSee(id: string): void;
   onCategory(id: string, c: Category): void;
   onStay(id: string): void;
+  /** Planning steps: the "Day N / Not planned" select. `current` is 0-based, -1 when not planned. */
+  moveTo?: { days: number; current: number; onMove(id: string, day: number): void };
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -15,7 +17,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 /** Popup DOM (prototype structure). Built with textContent only, so names/addresses are never parsed as HTML. */
-export function buildPopup(p: Place, isStayCandidate: boolean, h: PopupHandlers): HTMLElement {
+export function buildPopup(p: Place, isStay: boolean, h: PopupHandlers): HTMLElement {
   const root = el('div', 'pop');
   root.appendChild(el('h3', undefined, p.name));
   const ps = el('div', 'ps');
@@ -45,11 +47,30 @@ export function buildPopup(p: Place, isStayCandidate: boolean, h: PopupHandlers)
   must.addEventListener('click', () => h.onMustSee(p.id));
   acts.appendChild(must);
 
-  const stay = el('button', isStayCandidate ? 'on' : '', 'Stay here');
+  const stay = el('button', isStay ? 'on' : '', 'Stay here');
   stay.type = 'button';
-  stay.setAttribute('aria-pressed', String(isStayCandidate));
+  stay.setAttribute('aria-pressed', String(isStay));
   stay.addEventListener('click', () => h.onStay(p.id));
   acts.appendChild(stay);
+
+  if (h.moveTo) {
+    const mv = h.moveTo;
+    const sel2 = el('select');
+    sel2.title = 'Move to day';
+    sel2.setAttribute('aria-label', 'Move to day');
+    for (let i = 0; i < mv.days; i++) {
+      const o = el('option', undefined, `Day ${i + 1}`);
+      o.value = String(i);
+      o.selected = i === mv.current;
+      sel2.appendChild(o);
+    }
+    const none = el('option', undefined, 'Not planned');
+    none.value = '-1';
+    none.selected = mv.current < 0;
+    sel2.appendChild(none);
+    sel2.addEventListener('change', () => mv.onMove(p.id, Number(sel2.value)));
+    acts.appendChild(sel2);
+  }
 
   const a = el('a', undefined, 'Google Maps ↗');
   a.href = p.mapsUrl;

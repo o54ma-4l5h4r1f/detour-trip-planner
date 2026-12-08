@@ -10,11 +10,14 @@ import { createMap } from './createMap';
 import { PinLayer } from './pinLayer';
 import { BorderLayer } from './borderLayer';
 import { buildPopup } from './popup';
+import { PlanLayer, planFitPoints } from './planLayer';
+import { getEngine } from '../state/engine';
+import { planDayOf } from '../state/tripSelectors';
 
 declare global {
   interface Window {
     /** Dev/test hook: diagnostics about the map. */
-    __detourMap?: { drawn: () => number; zoom: () => number };
+    __detourMap?: { drawn: () => number; zoom: () => number; planLines: () => number; realLegs: () => number; center: () => [number, number] };
   }
 }
 
@@ -30,15 +33,19 @@ export function MapView() {
   const mapRef = useRef<L.Map | null>(null);
   const pins = useRef<PinLayer | null>(null);
   const borders = useRef<BorderLayer | null>(null);
+  const planLayer = useRef<PlanLayer | null>(null);
   const popup = useRef<{ popup: L.Popup; id: string; key: string } | null>(null);
   const placeRefs = useRef(new WeakMap<Place, number>());
   const [world, setWorld] = useState<WorldFeature[] | null>(null);
   const [hires, setHires] = useState<Map<string, WorldFeature>>(new Map());
 
   const s = useStore();
-  const { places, countries, cities, cats, step, theme, pinMode, hotId, hoverCC, hoverCity, focusPlace } = s;
+  const { places, countries, cities, cats, step, theme, pinMode, hotId, hoverCC, hoverCity, focusPlace, plan, stays, settings, planView, scopeKey } = s;
   const active = step === 'explore';
   const visible = step !== 'import';
+  /** Setup and Plan show the trip: routes, stays and numbered pins instead of the saved-place pins. */
+  const planning = step === 'setup' || step === 'plan';
+  const tripStep = planning || step === 'discover';
 
   const sel = useMemo(() => ({ places, countries, cities, cats }), [places, countries, cities, cats]);
 
@@ -47,12 +54,19 @@ export function MapView() {
     const map = mapRef.current;
     if (!map || !pl.coords) return;
     const st = useStore.getState();
-    const isCand = st.stayCandidates.some((c) => c.placeId === pl.id);
+    const isStay = st.stays.some((x) => x.placeId === pl.id);
+    const day = st.step === 'setup' || st.step === 'plan' ? planDayOf(st.plan, pl.id) : null;
+    const days = st.plan?.days.length ?? 0;
     let ver = placeRefs.current.get(pl);
     if (ver === undefined) placeRefs.current.set(pl, (ver = Math.random()));
-    const key = `${ver}|${isCand}`;
+    const key = `${ver}|${isStay}|${day}|${days}`;
     const make = (): HTMLElement =>
-      buildPopup(pl, isCand, { onMustSee: st.toggleMustSee, onCategory: st.setCategory, onStay: st.addStayCandidate });
+      buildPopup(pl, isStay, {
+        onMustSee: st.toggleMustSee,
+        onCategory: st.setCategory,
+        onStay: st.stayHere,
+        ...(day !== null ? { moveTo: { days, current: day, onMove: (id: string, d: number) => useStore.getState().movePlaceTo(id, d) } } : {}),
+      });
     if (popup.current?.id === pl.id && map.hasLayer(popup.current.popup)) {
       // only rebuild when something shown in the popup changed (keeps in-flight clicks intact)
       if (popup.current.key !== key) {
@@ -72,15 +86,40 @@ export function MapView() {
   };
   const showPopupRef = useRef(showPopup);
   showPopupRef.current = showPopup;
+  /** A pin click either places the stay (pick mode) or opens the popup. */
+  const onPlace = (pl: Place): void => {
+    const st = useStore.getState();
+    if (st.pick && pl.coords) {
+      mapRef.current?.closePopup();
+      st.placeStay({ name: pl.name, coords: pl.coords, placeId: pl.id });
+    } else showPopup(pl);
+  };
+  const onPlaceRef = useRef(onPlace);
+  onPlaceRef.current = onPlace;
 
   // map lifecycle
   useEffect(() => {
     if (!el.current) return;
     const map = createMap(el.current);
     mapRef.current = map;
-    pins.current = new PinLayer(map, { onPlace: (p) => showPopupRef.current(p) });
+    pins.current = new PinLayer(map, { onPlace: (p) => onPlaceRef.current(p) });
+    planLayer.current = new PlanLayer(map, {
+      onPlace: (p) => onPlaceRef.current(p),
+      onStayMoved: (i, at) => useStore.getState().moveStayTo(i, at),
+    });
+    // stay placement: a click on empty map makes a custom stay
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      const st = useStore.getState();
+      if (st.pick) st.placeStay({ name: 'Custom stay', coords: { lat: e.latlng.lat, lng: e.latlng.lng } });
+    });
     borders.current = new BorderLayer(map, (cc) => useStore.getState().toggleCountry(cc));
-    window.__detourMap = { drawn: () => pins.current?.drawn ?? 0, zoom: () => map.getZoom() };
+    window.__detourMap = {
+      drawn: () => pins.current?.drawn ?? 0,
+      zoom: () => map.getZoom(),
+      planLines: () => planLayer.current?.lines ?? 0,
+      realLegs: () => planLayer.current?.realLegs ?? 0,
+      center: () => [map.getCenter().lat, map.getCenter().lng],
+    };
     // world.json is large: fetch after first paint
     const t = setTimeout(() => {
       loadWorld()
@@ -90,6 +129,7 @@ export function MapView() {
     return () => {
       clearTimeout(t);
       pins.current?.destroy();
+      planLayer.current?.destroy();
       borders.current?.destroy();
       map.remove();
       mapRef.current = null;
@@ -122,21 +162,99 @@ export function MapView() {
     if (!b) return;
     if (!visible) return b.clear();
     b.drawLand(world);
-    b.drawBorders({ withPlaces, selected: countries, hoverCC: active ? hoverCC : null, world, hires });
-  }, [visible, active, world, withPlaces, countries, hoverCC, hires, theme]);
+    b.drawBorders({ withPlaces, selected: countries, hoverCC: active ? hoverCC : null, world, hires, planning: tripStep });
+  }, [visible, active, tripStep, world, withPlaces, countries, hoverCC, hires, theme]);
 
   // pins
   useEffect(() => {
     const layer = pins.current;
     if (!layer) return;
-    if (!visible) return layer.clear();
+    if (!visible || planning) return layer.clear();
     const any = anyCountry(sel);
     layer.update(
       places.filter((p) => p.coords).map((place) => ({ place, state: pinState(sel, place, any) })),
       pinMode,
       hotId,
     );
-  }, [visible, sel, places, pinMode, hotId]);
+  }, [visible, planning, sel, places, pinMode, hotId]);
+
+
+  // plan: rings, routes, pins, stays
+  useEffect(() => {
+    const layer = planLayer.current;
+    if (!layer) return;
+    if (!planning || !plan || !stays.length) return layer.clear();
+    const trip = useStore.getState();
+    layer.update({
+      plan,
+      places: trip.places,
+      stays,
+      settings,
+      view: planView,
+      pinMode,
+      routes: getEngine().routes,
+    });
+  }, [planning, plan, stays, settings.walkLimitMin, planView, pinMode, theme, places]);
+
+  // fit the plan (on entering a step or switching day view, not on every re-plan)
+  const hasPlan = !!plan;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !planning) return;
+    const t = setTimeout(() => {
+      const st = useStore.getState();
+      let pts: Array<[number, number]> = st.plan ? planFitPoints({ plan: st.plan, places: st.places, stays: st.stays, view: st.planView }) : [];
+      if (!pts.length) {
+        pts = selectScope({ places: st.places, countries: st.countries, cities: st.cities, cats: st.cats })
+          .filter((p) => p.coords)
+          .map((p) => [p.coords!.lat, p.coords!.lng] as [number, number]);
+      }
+      if (!pts.length) return;
+      const board = st.step === 'plan' && st.planView === 'board';
+      const boardH = document.getElementById('board')?.offsetHeight || innerHeight * 0.58;
+      map.flyToBounds(pts, {
+        paddingTopLeft: board ? [60, 90] : [panelPad(), 100],
+        paddingBottomRight: board ? [60, boardH + 30] : [70, 60],
+        maxZoom: 15,
+        duration: 0.7,
+      });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [planning, step, planView, scopeKey, hasPlan]);
+
+  // keyboard stay placement: Esc cancels, Enter confirms, arrows nudge the stay being moved
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const st = useStore.getState();
+      const map = mapRef.current;
+      if (!st.pick || !map) return;
+      if (e.key === 'Escape') {
+        st.cancelPick();
+        return;
+      }
+      const idx = st.pick.index;
+      if (idx === null || !st.stays[idx]) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        st.confirmPick();
+        return;
+      }
+      const dir: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+      const d = dir[e.key];
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (!d || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.shiftKey ? 60 : 14;
+      const cur = st.stays[idx]!.coords;
+      const pt = map.latLngToContainerPoint([cur.lat, cur.lng]).add([d[0] * step, d[1] * step]);
+      const ll = map.containerPointToLatLng(pt);
+      st.moveStayTo(idx, { lat: ll.lat, lng: ll.lng });
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, []);
 
   // city ring
   useEffect(() => {
@@ -185,7 +303,7 @@ export function MapView() {
   }, [focusPlace]);
 
   useEffect(() => {
-    if (!visible || step !== 'explore') mapRef.current?.closePopup();
+    mapRef.current?.closePopup();
   }, [visible, step]);
 
   void scopeIds;

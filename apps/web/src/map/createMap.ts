@@ -10,18 +10,24 @@ interface TileSource {
 /**
  * Public, keyless raster tile servers, tried in order. The light/dark look is a CSS
  * filter (`--tiles`), so one source serves both themes. If a source starts failing
- * (blocked referrer, outage) the map switches to the next one.
+ * (blocked referrer, outage) the map switches to the next one. CARTO basemaps are not
+ * used: they answer HTTP 200 with an "API key required" watermark tile.
  */
 export const TILE_SOURCES: TileSource[] = [
   {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '© OpenStreetMap contributors © CARTO',
-    subdomains: 'abcd',
-    maxZoom: 20,
-  },
-  {
     url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
     attribution: '© OpenStreetMap contributors',
+    maxZoom: 19,
+  },
+  {
+    url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+    attribution: '© OpenStreetMap contributors, tiles: Humanitarian OpenStreetMap Team, hosted by OSM France',
+    subdomains: 'abc',
+    maxZoom: 19,
+  },
+  {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles © Esri',
     maxZoom: 19,
   },
   {

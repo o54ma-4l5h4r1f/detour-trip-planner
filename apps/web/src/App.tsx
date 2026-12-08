@@ -1,9 +1,12 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { MapView } from './map/MapView';
 import { TopBar } from './components/TopBar';
 import { ImportScreen } from './screens/ImportScreen';
 import { ExploreScreen } from './screens/ExploreScreen';
 import { PlaceholderScreen } from './screens/PlaceholderScreen';
+import { SetupScreen } from './screens/SetupScreen';
+import { PickBar } from './components/PickBar';
+import { selectScope } from './state/selectors';
 import { STEPS, useStore, type Step } from './state/store';
 import { syntheticPlaces } from './lib/synthetic';
 import { disablePersistence } from './state/persist';
@@ -13,7 +16,8 @@ const isStep = (v: string): v is Step => STEPS.some((s) => s.key === v);
 export function App() {
   const { step, theme, hydrated, places, setStep } = useStore();
 
-  useEffect(() => {
+  // layout effect: the map's redraw effects (children) must see the new theme variables
+  useLayoutEffect(() => {
     document.body.dataset.theme = theme;
   }, [theme]);
 
@@ -47,14 +51,18 @@ export function App() {
   }, [setStep]);
 
   if (!hydrated) return null;
-  const effective: Step = places.length === 0 ? 'import' : step;
+  const st = useStore.getState();
+  const noScope = (step === 'discover' || step === 'setup' || step === 'plan') && selectScope(st).length === 0;
+  const effective: Step = places.length === 0 ? 'import' : noScope ? 'explore' : step;
   return (
     <>
       <MapView />
       <TopBar />
+      <PickBar />
       {effective === 'import' && <ImportScreen />}
       {effective === 'explore' && <ExploreScreen />}
-      {effective !== 'import' && effective !== 'explore' && <PlaceholderScreen step={effective} />}
+      {effective === 'setup' && <SetupScreen />}
+      {(effective === 'discover' || effective === 'plan') && <PlaceholderScreen step={effective} />}
     </>
   );
 }

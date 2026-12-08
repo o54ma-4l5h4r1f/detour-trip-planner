@@ -1,0 +1,477 @@
+import { haversineM, type DayAssignment, type LatLng, type Place, type PlanResult, type Settings, type Stay } from '@detour/shared';
+import { clampStays, defaultSettings, defaultStay, nodesFor, plannerTariff, type TripState } from '../engine';
+import { getEngine, knownRates } from './engine';
+import { selectScope, type SelectionState } from './selectors';
+import type { State } from './store';
+
+export type PlanView = 'all' | 'board' | number;
+
+/** Stay-placement mode. `index` null = add a stay, number = move that stay; `origin` lets Esc undo keyboard nudges. */
+export interface PickState {
+  index: number | null;
+  origin?: Stay;
+}
+
+/** Trip data that is persisted (session only). */
+export interface TripFields {
+  stays: Stay[];
+  settings: Settings;
+  assignments: DayAssignment[];
+  leftover: string[];
+  dwellOverrides: Record<string, number>;
+  hold: string[];
+  /** Ids of the places the current plan was made for; a change resets stays and locks. */
+  scopeKey: string;
+  /** Manual edits since the last automatic plan: background refinement then only reschedules. */
+  manualEdits: boolean;
+}
+
+/** Trip state that is derived or transient (never persisted). */
+export interface TripUi {
+  plan: PlanResult | null;
+  planView: PlanView;
+  pick: PickState | null;
+  /** Every travel time of the current plan is a real road time (else straight-line estimates). */
+  travelReal: boolean;
+  /** Polite live-region text for stay moves. */
+  announce: string;
+}
+
+export interface TripActions {
+  ensureTrip(): void;
+  /** Recompute the plan from persisted fields (after hydrate); keeps manual order. */
+  recomputePlan(): void;
+  setDays(n: number): void;
+  setStartDate(date: string): void;
+  setLeaveTime(min: number): void;
+  setBackBy(min: number): void;
+  setWalkLimit(min: number): void;
+  setPace(p: Settings['pace']): void;
+  setMealBreaks(on: boolean): void;
+  setBudget(v: number | null): void;
+  // stays
+  startPick(index: number | null): void;
+  cancelPick(): void;
+  confirmPick(): void;
+  /** Place a stay at a pin / map point using the current pick mode (add or move). */
+  placeStay(spec: { name: string; coords: LatLng; placeId?: string }): void;
+  /** Popup "Stay here": the active pick, else replaces the first stay. */
+  stayHere(placeId: string): void;
+  moveStayTo(index: number, coords: LatLng): void;
+  removeStay(index: number): void;
+  setStayFromNight(index: number, night: number): void;
+  // manual edits (never replan)
+  movePlaceTo(id: string, day: number, beforeId?: string): void;
+  nudgePlace(id: string, dir: 1 | -1): void;
+  setDwell(id: string, minutes: number): void;
+  toggleLock(day: number): void;
+  tidyDay(day: number): void;
+  /** Explicit automatic re-plan (locked days are kept). */
+  replanNow(): void;
+  addDiscovered(place: Place): void;
+  removeDiscovered(id: string): void;
+  setPlanView(v: PlanView): void;
+}
+
+const NOW = (): Date => new Date();
+const locale = (): string | undefined => (typeof navigator === 'undefined' ? undefined : navigator.language);
+
+export const emptyTrip = (): TripFields & TripUi => ({
+  stays: [],
+  settings: defaultSettings(NOW(), locale()),
+  assignments: [],
+  leftover: [],
+  dwellOverrides: {},
+  hold: [],
+  scopeKey: '',
+  manualEdits: false,
+  plan: null,
+  planView: 'all',
+  pick: null,
+  travelReal: false,
+  announce: '',
+});
+
+/** Places the trip plans: the selection, with coordinates, minus hotels (they are stays, not stops). */
+export const tripPlaces = (s: SelectionState): Place[] => selectScope(s).filter((p) => p.coords && p.category !== 'stay');
+export const scopeKeyOf = (s: SelectionState): string => selectScope(s).map((p) => p.id).join();
+
+export const tripStateOf = (s: State): TripState => ({
+  places: tripPlaces(s),
+  stays: s.stays,
+  settings: s.settings,
+  assignments: s.assignments,
+  leftover: s.leftover,
+  dwellOverrides: s.dwellOverrides,
+  hold: s.hold,
+});
+
+type SetFn = (p: Partial<State>) => void;
+type GetFn = () => State;
+
+const OFF_TRIP_STEPS = new Set(['import', 'explore']);
+const REAL_STEPS = new Set(['discover', 'setup', 'plan']);
+
+// ───────── background travel refinement (module state: one refinement at a time) ─────────
+
+let abortRefine: (() => void) | null = null;
+let refineKey = '';
+let ratesAsked = new Set<string>();
+let refineAt = 0;
+
+/** Stop background work and forget what was requested (store reset, tests). */
+export function resetTripRuntime(): void {
+  abortRefine?.();
+  abortRefine = null;
+  refineKey = '';
+  ratesAsked = new Set();
+}
+
+const sameTaxi = (a: Settings['taxi'], b: Settings['taxi']): boolean =>
+  a.base === b.base && a.perKm === b.perKm && a.perMin === b.perMin && a.minimum === b.minimum;
+
+/** Settings with the taxi tariff of the first stay's country, in the user's currency (static/cached rates: never blocks). */
+function priced(settings: Settings, stays: Stay[], places: Place[]): Settings {
+  const t = plannerTariff(stays, places, settings.currency, knownRates(settings.currency));
+  const taxi = { base: t.base, perKm: t.perKm, perMin: t.perMin, minimum: t.minimum };
+  return sameTaxi(taxi, settings.taxi) ? settings : { ...settings, taxi };
+}
+
+const realNow = (ts: TripState): boolean => {
+  const nodes = nodesFor(ts.places, ts.stays);
+  return nodes.length > 1 && getEngine().travel.missingCount(nodes) === 0;
+};
+
+/** Live FX once per session and currency; when they arrive the tariff is refreshed and costs re-timed. */
+function askRates(set: SetFn, get: GetFn): void {
+  const s = get();
+  const cur = s.settings.currency;
+  if (ratesAsked.has(cur) || s.stays.length === 0) return;
+  ratesAsked.add(cur);
+  const ts = tripStateOf(s);
+  void getEngine()
+    .resolveTaxi({ places: s.places, stays: ts.stays }, cur)
+    .then((taxi) => {
+      const now = get();
+      if (sameTaxi(taxi, now.settings.taxi) || now.stays.length === 0) return;
+      set({ settings: { ...now.settings, taxi } });
+      reschedule(set, get);
+    })
+    .catch(() => undefined);
+}
+
+function startRefine(set: SetFn, get: GetFn, force = false): void {
+  const s = get();
+  if (!REAL_STEPS.has(s.step) || s.stays.length === 0) return;
+  const ts = tripStateOf(s);
+  const key = `${ts.places.map((p) => p.id).join()}|${ts.stays.map((x) => `${x.coords.lat},${x.coords.lng}`).join(';')}`;
+  if (!force && key === refineKey && abortRefine) return;
+  abortRefine?.();
+  refineKey = key;
+  refineAt = Date.now();
+  abortRefine = getEngine().refineTravel(ts, () => {
+    const cur = get();
+    if (!cur.stays.length) return;
+    if (cur.manualEdits || cur.step !== 'setup') reschedule(set, get);
+    else runReplan(set, get, {});
+    set({ travelReal: realNow(tripStateOf(get())) });
+  });
+}
+
+// ───────── planning ─────────
+
+/** Automatic plan from the current (or patched) trip fields; the plan is available synchronously. */
+function runReplan(set: SetFn, get: GetFn, patch: Partial<TripFields>): void {
+  const cur = get();
+  const days = (patch.settings ?? cur.settings).days;
+  const stays = clampStays(patch.stays ?? cur.stays, days);
+  const places = tripPlaces(cur);
+  const settings = priced(patch.settings ?? cur.settings, stays, cur.places);
+  if (!stays.length) {
+    set({ ...patch, stays, settings, plan: null, assignments: [], leftover: [], hold: [], manualEdits: false });
+    return;
+  }
+  const ts: TripState = {
+    places,
+    stays,
+    settings,
+    assignments: patch.assignments ?? cur.assignments,
+    leftover: patch.leftover ?? cur.leftover,
+    dwellOverrides: patch.dwellOverrides ?? cur.dwellOverrides,
+    hold: [],
+  };
+  const plan = getEngine().replan(ts);
+  set({
+    ...patch,
+    stays,
+    settings,
+    dwellOverrides: ts.dwellOverrides,
+    plan,
+    assignments: plan.assignments,
+    leftover: plan.leftover,
+    hold: [],
+    manualEdits: false,
+    travelReal: realNow(ts),
+  });
+  startRefine(set, get);
+  askRates(set, get);
+}
+
+/** Time the current order again (no re-ordering): background travel refinement, FX arrival, locks. */
+function reschedule(set: SetFn, get: GetFn, manual = false, arrangement?: { assignments: DayAssignment[]; leftover: string[] }): void {
+  const cur = get();
+  if (!cur.stays.length) return;
+  const ts = tripStateOf(cur);
+  const a = arrangement ?? { assignments: cur.assignments, leftover: cur.leftover };
+  const plan = getEngine().reschedule(ts, a.assignments, a.leftover);
+  set({
+    plan,
+    assignments: plan.assignments,
+    leftover: plan.leftover,
+    ...(manual ? { manualEdits: true } : {}),
+    travelReal: realNow(ts),
+  });
+}
+
+const arrOf = (s: State): { assignments: DayAssignment[]; leftover: string[] } => ({ assignments: s.assignments, leftover: s.leftover });
+
+const nightsFree = (stays: Stay[], days: number, want: number): number | null => {
+  const last = days - 2;
+  const taken = new Set(stays.map((s) => s.fromNight));
+  for (let n = Math.min(want, last); n >= 1; n--) if (!taken.has(n)) return n;
+  for (let n = want + 1; n <= last; n++) if (!taken.has(n)) return n;
+  return null;
+};
+
+const fmtLL = (c: LatLng): string => `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+
+export function createTripSlice(set: SetFn, get: GetFn): TripActions {
+  const patch = (p: Partial<Settings>): void => {
+    runReplan(set, get, { settings: { ...get().settings, ...p } });
+  };
+
+  /** Replace/add a stay and replan (in Explore only the data changes; the plan is made when a trip step opens). */
+  const commitStays = (stays: Stay[], extra: Partial<TripFields> = {}): void => {
+    const s = get();
+    const placed = new Set(stays.map((x) => x.placeId).filter(Boolean));
+    // a place that became a stay is no longer a stop
+    let arr = arrOf(s);
+    for (const id of placed) if (id) arr = getEngine().removePlace(arr, id);
+    if (OFF_TRIP_STEPS.has(s.step)) {
+      set({ stays, ...arr, ...extra, plan: null, travelReal: false });
+      return;
+    }
+    runReplan(set, get, { stays, ...arr, ...extra });
+  };
+
+  return {
+    ensureTrip: () => {
+      const s = get();
+      const scope = selectScope(s);
+      if (!scope.length) return;
+      const key = scopeKeyOf(s);
+      if (s.scopeKey !== key || !s.stays.length) {
+        const places = tripPlaces(s);
+        const st = defaultStay(places.length ? places : scope);
+        if (!st) return;
+        runReplan(set, get, { stays: [st], scopeKey: key, assignments: [], leftover: [], hold: [], manualEdits: false });
+        return;
+      }
+      if (!s.plan) get().recomputePlan();
+      // retry real travel times when the last attempt did not complete (router down, cool-down over)
+      startRefine(set, get, !get().travelReal && Date.now() - refineAt > 60_000);
+      askRates(set, get);
+    },
+
+    recomputePlan: () => {
+      const s = get();
+      if (!s.stays.length || !REAL_STEPS.has(s.step)) return set({ plan: null });
+      if (s.assignments.length === s.settings.days) {
+        reschedule(set, get);
+        startRefine(set, get);
+        askRates(set, get);
+      } else runReplan(set, get, {});
+    },
+
+    setDays: (n) => {
+      const s = get();
+      const days = Math.max(1, Math.min(10, Math.round(n)));
+      if (days === s.settings.days) return;
+      const arr = getEngine().resizeDays(arrOf(s), days);
+      runReplan(set, get, { settings: { ...s.settings, days }, ...arr });
+    },
+    setStartDate: (startDate) => patch({ startDate }),
+    setLeaveTime: (leaveTime) => patch({ leaveTime }),
+    setBackBy: (backBy) => patch({ backBy }),
+    setWalkLimit: (walkLimitMin) => patch({ walkLimitMin }),
+    setPace: (pace) => patch({ pace }),
+    setMealBreaks: (mealBreaks) => patch({ mealBreaks }),
+    setBudget: (transportBudget) => patch({ transportBudget }),
+
+    startPick: (index) => {
+      const origin = index === null ? undefined : get().stays[index];
+      set({
+        pick: origin ? { index, origin } : { index },
+        announce:
+          index === null
+            ? 'Adding a stay. Click a pin or anywhere on the map. Escape cancels.'
+            : `Moving stay ${index + 1}. Click a pin or the map, or use the arrow keys to nudge the marker (Shift for bigger steps). Enter confirms, Escape cancels.`,
+      });
+    },
+    cancelPick: () => {
+      const { pick, stays } = get();
+      if (!pick) return;
+      if (pick.index !== null && pick.origin && stays[pick.index] && stays[pick.index] !== pick.origin) {
+        const next = stays.map((x, i) => (i === pick.index ? pick.origin! : x));
+        set({ pick: null, announce: 'Move cancelled' });
+        commitStays(next);
+      } else set({ pick: null, announce: pick.index === null ? 'Adding a stay cancelled' : 'Move cancelled' });
+    },
+    confirmPick: () => {
+      const { pick, stays } = get();
+      if (!pick) return;
+      set({ pick: null, announce: pick.index !== null && stays[pick.index] ? `Stay ${pick.index + 1} placed` : 'Stay placed' });
+    },
+
+    placeStay: (spec) => {
+      const s = get();
+      const pick = s.pick ?? { index: 0 };
+      const base = { name: spec.name, coords: spec.coords, ...(spec.placeId ? { placeId: spec.placeId } : {}) };
+      const key = scopeKeyOf(s);
+      // no stay yet, or stays of an older selection (Explore): start fresh for this selection
+      if (!s.stays.length || s.scopeKey !== key) {
+        set({ pick: null, announce: `Stay: ${spec.name}` });
+        commitStays([{ ...base, id: 'stay-1', fromNight: 0 }], { scopeKey: key, assignments: [], leftover: [], manualEdits: false });
+        return;
+      }
+      const idx = pick.index !== null && s.stays[pick.index] ? pick.index : null;
+      if (idx !== null) {
+        const old = s.stays[idx]!;
+        const next = s.stays.map((x, i) => (i === idx ? { ...base, id: old.id, fromNight: old.fromNight } : x));
+        set({ pick: null, announce: `Stay ${idx + 1} moved to ${spec.name}` });
+        commitStays(next);
+        return;
+      }
+      const night = nightsFree(s.stays, s.settings.days, Math.ceil(s.settings.days / 2));
+      if (night === null) {
+        set({ pick: null, announce: 'Extra stays need a trip of at least 3 days with a free night' });
+        return;
+      }
+      const n = s.stays.reduce((m, x) => Math.max(m, Number(/(\d+)$/.exec(x.id)?.[1] ?? 0)), 0) + 1;
+      set({ pick: null, announce: `Stay added: ${spec.name}` });
+      commitStays([...s.stays, { ...base, id: `stay-${n}`, fromNight: night }]);
+    },
+
+    stayHere: (placeId) => {
+      const s = get();
+      const p = s.places.find((x) => x.id === placeId);
+      if (!p?.coords) return;
+      const pick = s.pick ?? { index: 0 };
+      set({ pick });
+      get().placeStay({ name: p.name, coords: p.coords, placeId: p.id });
+    },
+
+    moveStayTo: (index, coords) => {
+      const s = get();
+      const old = s.stays[index];
+      if (!old) return;
+      // dragging detaches the stay from its place: "Custom stay" unless it already had a custom name
+      const { placeId: _p, ...rest } = old;
+      const moved: Stay = { ...rest, coords, name: old.placeId ? 'Custom stay' : old.name };
+      const origin = s.pick?.index === index ? (s.pick.origin ?? old) : undefined;
+      set({
+        ...(origin ? { pick: { index, origin } } : {}),
+        announce: `Stay ${index + 1} at ${fmtLL(coords)}`,
+      });
+      commitStays(s.stays.map((x, i) => (i === index ? moved : x)));
+    },
+
+    removeStay: (index) => {
+      const s = get();
+      if (index <= 0 || !s.stays[index]) return;
+      commitStays(s.stays.filter((_, i) => i !== index));
+    },
+
+    setStayFromNight: (index, night) => {
+      const s = get();
+      const st = s.stays[index];
+      if (!st || index === 0) return;
+      const n = Math.max(1, Math.min(s.settings.days - 2, night));
+      if (n === st.fromNight || s.stays.some((x, i) => i !== index && x.fromNight === n)) return;
+      commitStays(s.stays.map((x, i) => (i === index ? { ...x, fromNight: n } : x)));
+    },
+
+    movePlaceTo: (id, day, beforeId) => {
+      const s = get();
+      reschedule(set, get, true, getEngine().movePlace(arrOf(s), id, day, beforeId));
+    },
+    nudgePlace: (id, dir) => {
+      const s = get();
+      reschedule(set, get, true, getEngine().nudge(arrOf(s), id, dir));
+    },
+    setDwell: (id, minutes) => {
+      const s = get();
+      set({ dwellOverrides: { ...s.dwellOverrides, [id]: Math.max(15, Math.round(minutes)) } });
+      reschedule(set, get, true);
+    },
+    toggleLock: (day) => {
+      const s = get();
+      const locked = !s.assignments[day]?.locked;
+      reschedule(set, get, false, getEngine().setLocked(arrOf(s), day, locked));
+    },
+    tidyDay: (day) => {
+      const s = get();
+      if (!s.stays.length || !s.assignments[day]) return;
+      const plan = getEngine().tidy(tripStateOf(s), day);
+      set({ plan, assignments: plan.assignments, leftover: plan.leftover, manualEdits: true });
+    },
+    replanNow: () => runReplan(set, get, {}),
+
+    addDiscovered: (place) => {
+      const s = get();
+      if (!place.coords || s.places.some((p) => p.id === place.id)) return;
+      const before = scopeKeyOf(s);
+      const added: Place = { ...place, source: 'discover' };
+      const cities = { ...s.cities, [`${place.countryCode ?? '??'}|${place.city ?? 'Elsewhere'}`]: true };
+      set({ places: [...s.places, added], cities });
+      const now = get();
+      if (now.scopeKey === before) set({ scopeKey: scopeKeyOf(now) });
+      if (!now.stays.length) return;
+      set({ hold: [...new Set([...now.hold, added.id])] });
+      const arr = getEngine().addToLeftover(arrOf(get()), added.id);
+      reschedule(set, get, false, arr);
+    },
+    removeDiscovered: (id) => {
+      const s = get();
+      const target = s.places.find((p) => p.id === id);
+      if (!target || target.source !== 'discover') return;
+      const before = scopeKeyOf(s);
+      const { [id]: _d, ...dwell } = s.dwellOverrides;
+      set({ places: s.places.filter((p) => p.id !== id), dwellOverrides: dwell, hold: s.hold.filter((x) => x !== id) });
+      const now = get();
+      if (now.scopeKey === before) set({ scopeKey: scopeKeyOf(now) });
+      if (!now.stays.length) return;
+      reschedule(set, get, false, getEngine().removePlace(arrOf(now), id));
+    },
+    setPlanView: (planView) => set({ planView }),
+  };
+}
+
+/** Nearest saved place's city, for the stay rows ("From day 1 · Istanbul"). */
+export function stayCity(stay: Stay, places: Place[]): string | undefined {
+  if (stay.placeId) {
+    const p = places.find((x) => x.id === stay.placeId);
+    if (p?.city) return p.city;
+  }
+  let best: Place | undefined;
+  let bd = Infinity;
+  for (const p of places) {
+    if (!p.coords) continue;
+    const d = haversineM(stay.coords, p.coords);
+    if (d < bd) {
+      bd = d;
+      best = p;
+    }
+  }
+  return best?.city;
+}

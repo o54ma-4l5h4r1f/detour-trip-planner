@@ -1,7 +1,17 @@
 import { create } from 'zustand';
 import type { Category, LatLng, Place } from '@detour/shared';
 import type { ImportStats } from '../lib/importer';
-import { cityKey, placeCity } from './selectors';
+import { cityKey, placeCity, selectScope } from './selectors';
+import {
+  createTripSlice,
+  emptyTrip,
+  resetTripRuntime,
+  type TripActions,
+  type TripFields,
+  type TripUi,
+} from './tripSlice';
+
+export type { PickState, PlanView } from './tripSlice';
 
 export type Step = 'import' | 'explore' | 'discover' | 'setup' | 'plan';
 export const STEPS: Array<{ key: Step; label: string }> = [
@@ -20,8 +30,8 @@ export interface StayCandidate {
   coords: LatLng;
 }
 
-/** Everything that is persisted to IndexedDB. */
-export interface PersistedState {
+/** Everything that is persisted (sessionStorage only). */
+export interface PersistedState extends TripFields {
   places: Place[];
   /** Exported without coordinates. */
   unresolved: Place[];
@@ -52,7 +62,7 @@ export interface UiState {
   focusPlace: { id: string; n: number } | null;
 }
 
-export interface Actions {
+export interface Actions extends TripActions {
   loadImport(places: Place[], unresolved: Place[], stats: ImportStats): void;
   toggleCountry(cc: string): void;
   clearCountries(): void;
@@ -76,7 +86,10 @@ export interface Actions {
   startOver(): void;
 }
 
-export type State = PersistedState & UiState & Actions;
+export type State = PersistedState & UiState & TripUi & Actions;
+
+/** Steps that show the trip (they need stays and a plan). */
+export const TRIP_STEPS: readonly Step[] = ['discover', 'setup', 'plan'];
 
 export const initialTheme = (): Theme =>
   typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -99,6 +112,7 @@ const mapPlace = (places: Place[], id: string, f: (p: Place) => Place): Place[] 
 
 export const useStore = create<State>()((set, get) => ({
   ...emptyData(),
+  ...emptyTrip(),
   theme: initialTheme(),
   pinMode: 'numbers',
   step: 'import',
@@ -110,7 +124,10 @@ export const useStore = create<State>()((set, get) => ({
   focusPlace: null,
 
   loadImport: (places, unresolved, importStats) =>
-    set({ ...emptyData(), places, unresolved, importStats, step: 'import', q: '' }),
+    {
+    resetTripRuntime();
+    set({ ...emptyData(), ...emptyTrip(), places, unresolved, importStats, step: 'import', q: '' });
+  },
 
   toggleCountry: (cc) => {
     const on = !get().countries[cc];
@@ -147,11 +164,21 @@ export const useStore = create<State>()((set, get) => ({
 
   setTheme: (theme) => set({ theme }),
   setPinMode: (pinMode) => set({ pinMode }),
-  setStep: (step) => set({ step }),
+  setStep: (step) => {
+    const s = get();
+    if (TRIP_STEPS.includes(step) && selectScope(s).length === 0) return;
+    set({ step, pick: null, planView: step === 'plan' ? s.planView : 'all' });
+    if (TRIP_STEPS.includes(step)) get().ensureTrip();
+  },
   setHot: (hotId) => set({ hotId }),
   setHoverCC: (hoverCC) => set({ hoverCC }),
   setHoverCity: (hoverCity) => set({ hoverCity }),
   focus: (id) => set({ focusPlace: { id, n: (get().focusPlace?.n ?? 0) + 1 } }),
 
-  startOver: () => set({ ...emptyData(), step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null }),
+  startOver: () => {
+    resetTripRuntime();
+    set({ ...emptyData(), ...emptyTrip(), step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null });
+  },
+
+  ...createTripSlice(set, get),
 }));

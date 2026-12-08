@@ -10,6 +10,8 @@ export interface BorderState {
   hoverCC: string | null;
   world: WorldFeature[] | null;
   hires: Map<string, WorldFeature>;
+  /** Trip steps: selected countries are thin and inert, the others are hidden. */
+  planning?: boolean;
 }
 
 export class BorderLayer {
@@ -63,16 +65,19 @@ export class BorderLayer {
       const f = st.hires.get(cc) ?? byCode.get(cc);
       if (!f) continue;
       const on = !!st.selected[cc];
+      const pl = !!st.planning;
+      if (pl && !on) continue;
       const hov = st.hoverCC === cc;
       L.geoJSON(f as unknown as GeoJSON.Feature, {
         style: {
           color: on ? acc : ink,
-          weight: hov ? 3.5 : on ? 2 : 1,
-          opacity: on ? 0.95 : 0.3,
+          weight: hov ? 3.5 : on ? (pl ? 1.2 : 2) : 1,
+          opacity: on ? (pl ? 0.55 : 0.95) : 0.3,
           dashArray: on ? undefined : '3 5',
           fillColor: acc,
-          fillOpacity: on ? (hov ? 0.12 : 0.06) : 0,
+          fillOpacity: on ? (pl ? 0.02 : hov ? 0.12 : 0.06) : 0,
         },
+        interactive: !pl,
       })
         .on('click', () => this.onToggle(cc))
         .bindTooltip(regionName(cc), { sticky: true, className: 'halo' })

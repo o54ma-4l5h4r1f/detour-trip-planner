@@ -53,6 +53,9 @@ export class PinLayer {
   }
 
   clear(): void {
+    // forget the points too: a later moveend must not draw them (or hit an unloaded index)
+    this.items = new Map();
+    this.index = this.newIndex().load([]);
     this.group.clearLayers();
     this.drawn = 0;
   }

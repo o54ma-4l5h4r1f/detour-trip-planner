@@ -30,3 +30,11 @@
 @media(max-width:900px){
   #panel{width:min(320px,calc(100vw - 32px))}
 }
+/* trip setup */
+.lbl button:disabled{opacity:.45;cursor:not-allowed;text-decoration:none}
+.stepper button:disabled,.mini button:disabled{opacity:.35;cursor:not-allowed}
+.stepper button:disabled:hover{background:none}
+.travel-note{font-size:12px;margin-top:8px}
+.tog:focus-visible,.seg button:focus-visible,.stepper button:focus-visible{outline-offset:2px}
+.stayc .link[aria-pressed=true]{text-decoration:underline}
+label.lbl{cursor:pointer}
