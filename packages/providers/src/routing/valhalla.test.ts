@@ -61,7 +61,7 @@ describe('ValhallaRouting.matrix', () => {
   });
 
   it('assembles rectangular chunks under the pair limit, sequentially', async () => {
-    const n = 25; // 625 pairs -> 4 rows x 25 cols per call -> 7 calls per mode
+    const n = 25; // 10x10 tiles -> 3x3 tiles per mode
     const big = Array.from({ length: n }, (_, i) => ({ id: `n${i}`, lat: 10 + i / 1000, lng: 20 }));
     let inflight = 0;
     let max = 0;
@@ -80,7 +80,7 @@ describe('ValhallaRouting.matrix', () => {
       });
     });
     const m = await mk(f).matrix(big);
-    expect(f).toHaveBeenCalledTimes(14);
+    expect(f).toHaveBeenCalledTimes(18);
     expect(max).toBe(1);
     for (const [i, j] of [[0, 24], [24, 0], [7, 13], [20, 3]] as const) {
       expect(m.walkSec[i]![j]).toBe(Math.round(Math.abs(i - j) * 100));
@@ -89,13 +89,32 @@ describe('ValhallaRouting.matrix', () => {
     expect(m.driveM[24]![24]).toBe(1000);
   });
 
+  it('never requests pairs beyond the distance cap and leaves them Infinity', async () => {
+    const far = [
+      { id: 'a', lat: 41.0, lng: 28.9 },
+      { id: 'b', lat: 41.01, lng: 28.91 },
+      { id: 'c', lat: 38.64, lng: 34.83 }, // ~ 600 km away
+    ];
+    const f = vi.fn(async (url: string) => {
+      const b = bodyOf(url);
+      const lat = (p: unknown): number => (p as { lat: number }).lat;
+      for (const p of [...b.sources, ...b.targets]) expect(lat(p)).toBeGreaterThan(40);
+      return json({ sources_to_targets: b.sources.map(() => b.targets.map(() => ({ time: 60, distance: 0.05 }))) });
+    });
+    const m = await mk(f).matrix(far);
+    expect(m.walkSec[0]![1]).toBe(60);
+    expect(m.walkSec[0]![2]).toBe(Infinity);
+    expect(m.driveSec[2]![0]).toBe(Infinity);
+    expect(m.walkSec[2]![2]).toBe(0);
+  });
+
   it('splits targets too when one dimension exceeds the limit', async () => {
     const f = vi.fn(async (url: string) => {
       const b = bodyOf(url);
       return json({ sources_to_targets: b.sources.map(() => b.targets.map(() => ({ time: 1, distance: 0.001 }))) });
     });
     const m = await mk(f, { maxPairs: 4 }).matrix([...nodes, { id: 'c', lat: 48.3, lng: 11.7 }]);
-    expect(m.walkSec.flat().every((v) => v === 1)).toBe(true);
+    expect(m.walkSec.every((r, i) => r.every((v, j) => (i === j || v === 1)))).toBe(true);
     for (const c of f.mock.calls) {
       const b = bodyOf(c[0] as string);
       expect(b.sources.length * b.targets.length).toBeLessThanOrEqual(4);
@@ -104,8 +123,8 @@ describe('ValhallaRouting.matrix', () => {
 
   it('spaces consecutive requests', async () => {
     const sleep = vi.fn(async () => {});
-    const f = vi.fn(async () => json({ sources_to_targets: [[{ time: 0, distance: 0 }]] }));
-    await mk(f, { spacingMs: 10_000, sleep }).matrix([nodes[0]!]);
+    const f = vi.fn(async () => json({ sources_to_targets: [[{ time: 0, distance: 0 }, { time: 1, distance: 0 }], [{ time: 1, distance: 0 }, { time: 0, distance: 0 }]] }));
+    await mk(f, { spacingMs: 10_000, sleep }).matrix(nodes);
     expect(sleep).toHaveBeenCalledTimes(1);
   });
 

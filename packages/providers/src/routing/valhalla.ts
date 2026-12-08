@@ -6,6 +6,8 @@ import type { RouteResult, RoutingNode, RoutingProvider } from './types';
 export const VALHALLA_BASE = 'https://valhalla1.openstreetmap.de';
 /** Measured on the public FOSSGIS instance: sources x targets must be <= 100 per request. */
 export const VALHALLA_MAX_PAIRS = 100;
+/** Measured service caps on the distance between two matrix locations (pedestrian 30 km, auto 150 km). */
+export const VALHALLA_MAX_KM = { walk: 29, drive: 145 };
 /** Longest URL we send as a GET (no CORS preflight); longer requests fall back to POST. */
 export const VALHALLA_MAX_GET_URL = 6000;
 
@@ -17,6 +19,8 @@ export interface ValhallaOptions extends ProviderDeps {
   timeoutMs?: number;
   /** Max sources x targets per request (default 100). */
   maxPairs?: number;
+  /** Largest straight-line distance between two stops the service accepts (default 30 km walk, 150 km drive). */
+  maxKm?: { walk: number; drive: number };
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -64,13 +68,41 @@ export function decodePolyline(encoded: string, precision = 6): [number, number]
   return out;
 }
 
+const haversineKm = (a: { lat: number; lon: number }, b: { lat: number; lon: number }): number => {
+  const r = Math.PI / 180;
+  const h =
+    Math.sin(((b.lat - a.lat) * r) / 2) ** 2 +
+    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+
+/** Indices sorted along a Z-order curve over the bounding box (keeps nearby stops adjacent). */
+function mortonOrder(pts: { lat: number; lon: number }[]): number[] {
+  const lats = pts.map((p) => p.lat);
+  const lons = pts.map((p) => p.lon);
+  const [la, lo] = [Math.min(...lats), Math.min(...lons)];
+  const sp = Math.max(Math.max(...lats) - la, Math.max(...lons) - lo) || 1;
+  const spread = (v: number): number => {
+    let x = v & 0xffff;
+    x = (x | (x << 8)) & 0x00ff00ff;
+    x = (x | (x << 4)) & 0x0f0f0f0f;
+    x = (x | (x << 2)) & 0x33333333;
+    return (x | (x << 1)) & 0x55555555;
+  };
+  const key = pts.map((p) => (spread(Math.floor(((p.lat - la) / sp) * 65535)) | (spread(Math.floor(((p.lon - lo) / sp) * 65535)) << 1)) >>> 0);
+  return pts.map((_, i) => i).sort((x, y) => key[x]! - key[y]!);
+}
+
 const bad = (): ProviderError => new ProviderError(502, 'upstream_error', 'Routing service returned an invalid response');
 
 /**
  * Keyless Valhalla (FOSSGIS public instance, CORS `*`). Requests go out as GET `?json=` when the
  * URL is short (no preflight), POST otherwise. The service caps matrices at 100 pairs
- * (sources x targets), so large matrices are assembled from rectangular chunks (a subset of
- * sources against a subset of targets), strictly sequential and spaced.
+ * (sources x targets) and rejects the whole request when any pair is farther apart than 30 km
+ * (pedestrian) / 150 km (auto). Large matrices are therefore assembled from ~10x10 tiles over a
+ * spatial ordering; tiles containing too-far pairs are split, and pairs beyond the cap are
+ * left Infinity (the engine keeps its straight-line estimate for those cells). Requests are
+ * strictly sequential and spaced.
  */
 export class ValhallaRouting implements RoutingProvider {
   readonly name = 'valhalla';
@@ -80,6 +112,7 @@ export class ValhallaRouting implements RoutingProvider {
   private spacing: number;
   private timeout: number;
   private maxPairs: number;
+  private maxKm: { walk: number; drive: number };
   private sleep: (ms: number) => Promise<void>;
   private last = 0;
   constructor(opts: ValhallaOptions = {}) {
@@ -90,6 +123,7 @@ export class ValhallaRouting implements RoutingProvider {
     this.spacing = opts.spacingMs ?? 250;
     this.timeout = opts.timeoutMs ?? 30_000;
     this.maxPairs = Math.max(1, opts.maxPairs ?? VALHALLA_MAX_PAIRS);
+    this.maxKm = opts.maxKm ?? VALHALLA_MAX_KM;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r2) => setTimeout(r2, ms)));
   }
 
@@ -118,33 +152,64 @@ export class ValhallaRouting implements RoutingProvider {
 
   private async table(mode: Mode, pts: { lat: number; lon: number }[]): Promise<{ sec: number[][]; m: number[][] }> {
     const n = pts.length;
-    const cols = Math.min(n, this.maxPairs);
-    const rows = Math.max(1, Math.floor(this.maxPairs / cols));
     const sec = Array.from({ length: n }, () => Array<number>(n).fill(Infinity));
     const m = Array.from({ length: n }, () => Array<number>(n).fill(Infinity));
-    for (let r0 = 0; r0 < n; r0 += rows) {
-      const nr = Math.min(rows, n - r0);
-      for (let c0 = 0; c0 < n; c0 += cols) {
-        const nc = Math.min(cols, n - c0);
-        const res = await this.call<VMatrix>('/sources_to_targets', {
-          sources: pts.slice(r0, r0 + nr),
-          targets: pts.slice(c0, c0 + nc),
-          costing: COSTING[mode],
-        });
-        const g = res.sources_to_targets;
-        if (!Array.isArray(g) || g.length !== nr) throw bad();
-        for (let i = 0; i < nr; i++) {
-          const row = g[i];
-          if (!Array.isArray(row) || row.length !== nc) throw bad();
-          for (let j = 0; j < nc; j++) {
-            const cell = row[j];
-            const t = orInf(cell?.time);
-            const d = orInf(cell?.distance);
-            sec[r0 + i]![c0 + j] = t;
-            // distance is in km
-            m[r0 + i]![c0 + j] = Number.isFinite(d) ? d * 1000 : Infinity;
-          }
+    for (let i = 0; i < n; i++) sec[i]![i] = m[i]![i] = 0;
+    const limitKm = this.maxKm[mode];
+    const near = (a: number, b: number): boolean => haversineKm(pts[a]!, pts[b]!) <= limitKm;
+    // Spatial order so that tiles group neighbouring stops (most far-apart pairs then share tiles).
+    const order = mortonOrder(pts);
+    const side = Math.max(1, Math.floor(Math.sqrt(this.maxPairs)));
+    const wide = Math.max(1, Math.floor(this.maxPairs / side));
+
+    const request = async (rows: number[], cols: number[]): Promise<void> => {
+      const res = await this.call<VMatrix>('/sources_to_targets', {
+        sources: rows.map((i) => pts[i]),
+        targets: cols.map((i) => pts[i]),
+        costing: COSTING[mode],
+      });
+      const g = res.sources_to_targets;
+      if (!Array.isArray(g) || g.length !== rows.length) throw bad();
+      for (let i = 0; i < rows.length; i++) {
+        const row = g[i];
+        if (!Array.isArray(row) || row.length !== cols.length) throw bad();
+        for (let j = 0; j < cols.length; j++) {
+          const cell = row[j];
+          const d = orInf(cell?.distance);
+          sec[rows[i]!]![cols[j]!] = orInf(cell?.time);
+          // distance is in km
+          m[rows[i]!]![cols[j]!] = Number.isFinite(d) ? d * 1000 : Infinity;
         }
+      }
+    };
+
+    const fill = async (rows: number[], cols: number[]): Promise<void> => {
+      let any = false;
+      let all = true;
+      for (const r of rows) {
+        for (const c of cols) {
+          if (r === c) continue;
+          if (near(r, c)) any = true;
+          else all = false;
+        }
+      }
+      if (!any) return; // every pair beyond the service's distance cap: stays Infinity (engine keeps its estimate)
+      if (all && rows.length * cols.length <= this.maxPairs) return request(rows, cols);
+      if (rows.length === 1 && cols.length === 1) return;
+      if (rows.length >= cols.length) {
+        const h = Math.ceil(rows.length / 2);
+        await fill(rows.slice(0, h), cols);
+        await fill(rows.slice(h), cols);
+      } else {
+        const h = Math.ceil(cols.length / 2);
+        await fill(rows, cols.slice(0, h));
+        await fill(rows, cols.slice(h));
+      }
+    };
+
+    for (let r0 = 0; r0 < n; r0 += side) {
+      for (let c0 = 0; c0 < n; c0 += wide) {
+        await fill(order.slice(r0, r0 + side), order.slice(c0, c0 + wide));
       }
     }
     return { sec, m };
