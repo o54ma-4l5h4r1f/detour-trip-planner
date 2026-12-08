@@ -1,0 +1,8 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+*.local
+fixtures/Saved Places.json
+test-results
+playwright-report

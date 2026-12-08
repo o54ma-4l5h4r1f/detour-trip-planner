@@ -1,0 +1,14 @@
+name = "detour-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "local-cache"
+
+[[kv_namespaces]]
+binding = "SHARES"
+id = "local-shares"
+
+[vars]
+PLACES_PROVIDER = "mock"
