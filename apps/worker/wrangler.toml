@@ -12,3 +12,6 @@ id = "local-shares"
 
 [vars]
 PLACES_PROVIDER = "mock"
+GOOGLE_DAILY_CAP = "500"
+ALLOWED_ORIGIN = "http://localhost:5173"
+# Secrets (set with `wrangler secret put`, or .dev.vars locally): ORS_API_KEY, GOOGLE_PLACES_KEY

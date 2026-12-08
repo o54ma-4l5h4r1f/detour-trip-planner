@@ -1,0 +1,6 @@
+# Copy to .dev.vars (never commit the real file)
+ORS_API_KEY=
+GOOGLE_PLACES_KEY=
+# PLACES_PROVIDER=google
+# GOOGLE_DAILY_CAP=500
+# ALLOWED_ORIGIN=http://localhost:5173

@@ -1,0 +1,50 @@
+import type { Category, WeeklyHours } from '@detour/shared';
+import type { PlaceDetails, PlaceRef } from '@detour/shared/src/api';
+
+export type { PlaceDetails, PlaceRef };
+
+export interface NearbyQuery {
+  lat: number;
+  lng: number;
+  radiusM: number;
+  categories?: Category[];
+  minRating?: number;
+  minRatings?: number;
+  maxPrice?: number;
+  openAfter21?: boolean;
+  limit?: number;
+}
+
+export interface PlacesProvider {
+  /** True for providers that fabricate data. */
+  readonly mock: boolean;
+  details(ref: PlaceRef): Promise<PlaceDetails | null>;
+  nearby(q: NearbyQuery): Promise<PlaceDetails[]>;
+  photo(ref: string, maxWidth: number): Promise<Response>;
+  /** Providers that can render photos locally return an inline data URL (static sites need no photo endpoint). */
+  photoDataUrl?(ref: string, maxWidth: number): string;
+}
+
+export const INDOOR_CATEGORIES: ReadonlySet<Category> = new Set([
+  'food',
+  'cafe',
+  'culture',
+  'shopping',
+  'stay',
+]);
+export const isIndoor = (c: Category): boolean => INDOOR_CATEGORIES.has(c);
+
+/** True when the place is open past 21:00 on at least one weekday. */
+export function opensAfter21(hours: WeeklyHours | null): boolean {
+  return !!hours && hours.some((day) => day.some((i) => i.close > 21 * 60));
+}
+
+/** Apply the shared nearby filters (everything except radius/limit). */
+export function matchesFilters(p: PlaceDetails, q: NearbyQuery): boolean {
+  if (q.categories && q.categories.length > 0 && !q.categories.includes(p.category)) return false;
+  if (q.minRating !== undefined && (p.rating ?? 0) < q.minRating) return false;
+  if (q.minRatings !== undefined && (p.ratingCount ?? 0) < q.minRatings) return false;
+  if (q.maxPrice !== undefined && p.priceLevel !== null && p.priceLevel > q.maxPrice) return false;
+  if (q.openAfter21 && !opensAfter21(p.hours)) return false;
+  return true;
+}
