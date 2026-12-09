@@ -1,18 +1,17 @@
 import { useState } from 'react';
 import { getEnricher } from '../services/enrichRuntime';
 import { safeHttpUrl } from '../lib/safeUrl';
+import { useResolveAllowed } from '../services/lookupGate';
 import { useStore } from '../state/store';
 
 export function UnresolvedNotice() {
   const unresolved = useStore((s) => s.unresolved);
   const found = useStore((s) => s.places.filter((p) => p.coordsSource === 'lookup' && p.source !== 'discover').length);
   const [open, setOpen] = useState(false);
-  const canLook = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
-  // asking to find a place by name is itself the answer to the notice (the button says what it sends)
-  const ask = (ids?: string[]): void => {
-    if (!useStore.getState().lookups.ack) useStore.getState().answerLookupsNotice(false);
-    getEnricher().requestResolve(ids);
-  };
+  const canLook = useResolveAllowed();
+  const forced = useStore((s) => s.lookups.forcedOff);
+  // the click authorises only the Nominatim name searches it asks for: the lookup notice stays as it is
+  const ask = (ids?: string[]): void => getEnricher().requestResolve(ids);
   if (!unresolved.length && !found) return null;
   return (
     <div className="note">
@@ -30,12 +29,17 @@ export function UnresolvedNotice() {
             type="button"
             className="link"
             disabled={!canLook}
-            title={canLook ? 'Sends these names to OpenStreetMap (Nominatim) to find a position' : 'Online lookups are off (Trip menu)'}
+            title={canLook ? 'Sends these names to OpenStreetMap (Nominatim) to find a position' : 'Online lookups are off'}
             onClick={() => ask()}
           >
             Find these on the map
           </button>{' '}
         </>
+      )}
+      {unresolved.length > 0 && !canLook && (
+        <span className="mute" data-testid="resolve-off">
+          {forced ? 'Online lookups are turned off by the link (?enrich=off). ' : 'Online lookups are turned off: switch them on in the Trip menu to find these. '}
+        </span>
       )}
       {unresolved.length > 0 && (
         <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>

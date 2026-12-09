@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { useStore } from '../state/store';
 import { progressOf, type Progress, type RuntimeStatus } from '../services/enrich';
 import { getEnricher } from '../services/enrichRuntime';
+import { PRIVACY_URL } from './LookupsNotice';
 import { lookupsWaiting } from '../services/lookupGate';
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -52,12 +53,23 @@ export function EnrichStatus() {
   const countries = useStore((s) => s.countries);
   const cities = useStore((s) => s.cities);
   const p = useMemo(() => progressOf({ places, unresolved, enrich, countries, cities }), [places, unresolved, enrich, countries, cities]);
+  const answer = useStore((s) => s.answerLookupsNotice);
   const waiting = useStore((s) => lookupsWaiting(s.lookups));
   if (waiting && p.scope > 0)
     return (
       <div className="enrich" data-testid="enrich-status" data-working="false">
         <div className="enrich-row">
-          <span className="mute">Place lookups are waiting for your OK above</span>
+          <span className="mute">Place lookups need your OK — </span>
+          <button type="button" className="link" onClick={() => answer(false)}>
+            OK
+          </button>{' '}
+          <button type="button" className="link" onClick={() => answer(true)}>
+            Turn off
+          </button>
+          <span className="mute"> · </span>
+          <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+            What is sent?
+          </a>
         </div>
       </div>
     );

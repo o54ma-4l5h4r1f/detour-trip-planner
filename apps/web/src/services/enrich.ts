@@ -149,6 +149,8 @@ export class Enricher {
   private paused = false;
   private hidden = false;
   private enabled = true;
+  /** Name searches the user asked for may run even while the general lookups wait for the notice. */
+  private resolveEnabled = false;
   /** Name-only places the user asked to locate (by id). */
   private wanted = new Set<string>();
   private hiddenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,6 +198,15 @@ export class Enricher {
     if (on === this.enabled) return;
     this.enabled = on;
     if (!on) this.abortInflight();
+    this.notify();
+    if (on) this.poke();
+  }
+
+  /** Explicit by-name searches (requestResolve) are allowed: the switch is on, but the notice need not be answered. */
+  setResolveEnabled(on: boolean): void {
+    if (on === this.resolveEnabled) return;
+    this.resolveEnabled = on;
+    if (!on && !this.enabled) this.abortInflight();
     this.notify();
     if (on) this.poke();
   }
@@ -352,8 +363,8 @@ export class Enricher {
 
   // ───────────── loop ─────────────
 
-  private blocked(): boolean {
-    return this.paused || this.hidden || !this.enabled;
+  private blocked(t: Track): boolean {
+    return this.paused || this.hidden || !(t === 'resolved' ? this.enabled || this.resolveEnabled : this.enabled);
   }
 
   private abortInflight(): void {
@@ -390,7 +401,7 @@ export class Enricher {
 
   private async loop(t: Track): Promise<void> {
     while (!this.stopped) {
-      if (this.blocked()) {
+      if (this.blocked(t)) {
         this.setState(t, 'idle');
         await this.waitForWork(t);
         continue;
@@ -501,7 +512,7 @@ export class Enricher {
       });
     try {
       if (t === 'details' || t === 'resolved') {
-        const out = await this.provider.detailsBatch(batch.map(ref), { signal, photos: true });
+        const out = await this.provider.detailsBatch(batch.map(ref), { signal, photos: t === 'details' });
         if (signal.aborted) throw new Failure('aborted');
         const rows = batch.map((p, i) => ({ id: p.id, d: out[i] ?? null }));
         // every place failing means the service is down, not "no match"

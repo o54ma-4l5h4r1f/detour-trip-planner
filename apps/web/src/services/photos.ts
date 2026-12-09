@@ -3,7 +3,7 @@ import type { PlacesProvider } from '@detour/providers';
 import type { Place } from '@detour/shared';
 import { getPlaces } from './places';
 import { lookupsAllowed, onLookupsClosed } from './lookupGate';
-import { batchSettled } from './photoBatch';
+import { batchSettled, detailsFinal } from './photoBatch';
 
 export interface PlacePhoto {
   /** Directly loadable image URL. */
@@ -43,6 +43,16 @@ export interface PhotoServiceOptions {
    * when lookups were switched off meanwhile); null when no batch is pending. Per-card queries wait for it.
    */
   batch?: (place: Place) => Promise<Place | undefined> | null;
+  /**
+   * "No photo" is final for this place: nothing is still going to fill it in (its details are done / none, or the
+   * enricher never covers it). While false, an empty answer is not cached (asked again later). Default: always final.
+   */
+  final?: (place: Place) => boolean;
+}
+
+interface Job {
+  run: () => void;
+  drop: () => void;
 }
 
 /**
@@ -52,7 +62,7 @@ export interface PhotoServiceOptions {
 export class PhotoService {
   private mem = new Map<string, Entry>();
   private inflight = new Map<string, Promise<Entry>>();
-  private queue: Array<() => void> = [];
+  private queue: Job[] = [];
   private running = 0;
   private loaded = false;
   private epoch = 0;
@@ -76,14 +86,14 @@ export class PhotoService {
     this.epoch++;
     const q = this.queue;
     this.queue = [];
-    for (const run of q) run();
+    for (const j of q) j.drop(); // dropped, not run: they never count as lookups
   }
 
   reset(): void {
     this.epoch++;
     this.mem.clear();
     this.inflight.clear();
-    this.queue = [];
+    this.halt();
     this.loaded = false;
     this.lookups = 0;
     this.peak = 0;
@@ -138,7 +148,11 @@ export class PhotoService {
     if (!this.allowed) return Promise.resolve(null); // not cached: asked again once lookups are allowed
     let p = this.inflight.get(key);
     if (!p) {
-      p = this.schedule(() => this.lookup(place, width)).then((r) => {
+      const epoch = this.epoch;
+      // wait for the enricher's batch BEFORE taking one of the few slots: a slow or paused batch must not starve other cards
+      p = this.settle(place)
+        .then((fresh) => (fresh === undefined || epoch !== this.epoch ? undefined : this.schedule(() => this.lookup(fresh, width))))
+        .then((r) => {
         this.inflight.delete(key);
         // a failed lookup (undefined) is not cached: it is retried on the next request
         if (r !== undefined) {
@@ -165,8 +179,19 @@ export class PhotoService {
     }
   }
 
-  private schedule<T>(job: () => Promise<T>): Promise<T> {
-    return new Promise<T>((resolve) => {
+  /** The place once the enricher's pending batch for it is over (as is when none is pending); undefined = lookups went off. */
+  private async settle(place: Place): Promise<Place | undefined> {
+    const waiting = this.opts.batch?.(place);
+    if (!waiting) return place;
+    try {
+      return await waiting;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private schedule<T>(job: () => Promise<T>): Promise<T | undefined> {
+    return new Promise<T | undefined>((resolve) => {
       const run = (): void => {
         this.running++;
         this.peak = Math.max(this.peak, this.running);
@@ -174,11 +199,11 @@ export class PhotoService {
         void job().then((v) => {
           this.running--;
           resolve(v);
-          this.queue.shift()?.();
+          this.queue.shift()?.run();
         });
       };
       if (this.running < this.limit) run();
-      else this.queue.push(run);
+      else this.queue.push({ run, drop: () => resolve(undefined) });
     });
   }
 
@@ -194,17 +219,10 @@ export class PhotoService {
       }
     };
     try {
-      // the enricher's batch for this place is pending: wait for it instead of asking per card
-      const waiting = this.opts.batch?.(place);
-      if (waiting) {
-        const fresh = await waiting;
-        if (!fresh) return undefined;
-        place = fresh;
-      }
       if (!this.allowed || epoch !== this.epoch) return undefined;
       let ref = place.photos?.[0];
       let credit: string | undefined = place.photoCredits?.[0];
-      if (!ref && !waiting) {
+      if (!ref) {
         const d = await prov.details({
           ...(place.cid ? { cid: place.cid } : {}),
           ...(place.ftid ? { ftid: place.ftid } : {}),
@@ -216,7 +234,8 @@ export class PhotoService {
         ref = d?.photos?.[0];
         credit = d?.photoCredits?.[0];
       }
-      if (!ref) return null;
+      // an empty answer is final only when nothing is going to fill the place in later (else it is asked again)
+      if (!ref) return (this.opts.final?.(place) ?? true) ? null : undefined;
       const u = url(ref);
       return u ? { url: u, ...(credit ? { credit } : {}) } : null;
     } catch {
@@ -228,6 +247,7 @@ export class PhotoService {
 export const photoService = new PhotoService({
   provider: getPlacesProvider,
   batch: (p) => batchSettled(p),
+  final: (p) => detailsFinal(p),
   storage: typeof sessionStorage === 'undefined' ? null : sessionStorage,
 });
 

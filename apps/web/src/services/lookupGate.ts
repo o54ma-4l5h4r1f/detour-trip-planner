@@ -10,6 +10,17 @@ export const lookupsAllowedFor = (l: LookupFlags): boolean => l.on && !l.forcedO
 
 export const lookupsAllowed = (s: Pick<State, 'lookups'> = useStore.getState()): boolean => lookupsAllowedFor(s.lookups);
 
+/**
+ * Explicit by-name resolution ("Find on map"): the click itself authorises Nominatim searches for the names clicked
+ * (and nothing else: no details, city names or photos, and the notice stays unanswered). The Trip-menu switch OFF and
+ * `?enrich=off` still mean no network lookups at all: an explicit click does not override them.
+ */
+export const resolveAllowedFor = (l: LookupFlags): boolean => l.on && !l.forcedOff;
+
+export const resolveAllowed = (s: Pick<State, 'lookups'> = useStore.getState()): boolean => resolveAllowedFor(s.lookups);
+
+export const useResolveAllowed = (): boolean => useStore((s) => resolveAllowedFor(s.lookups));
+
 /** The notice is on screen and unanswered (lookups are waiting for the user). */
 export const lookupsWaiting = (l: LookupFlags): boolean => l.on && !l.forcedOff && !l.ack;
 

@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { DayDetail } from './DayDetail';
 import { PlanOverview } from './PlanOverview';
@@ -30,24 +30,20 @@ class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
-let dismissed = 0;
-
 /**
  * Real road times re-planned the days by themselves: a short, non-blocking line (fades after a while, or dismiss it)
  * and a polite announcement. Nothing here takes focus.
  */
 function TravelNote({ withLine }: { withLine: boolean }) {
   const n = useStore((s) => s.travelNote);
-  const [, bump] = useState(0);
-  const visible = withLine && n > dismissed;
+  const seen = useStore((s) => s.travelNoteSeen);
+  const dismiss = useStore((s) => s.dismissTravelNote);
+  const visible = withLine && n > seen;
   useEffect(() => {
     if (!visible) return undefined;
-    const id = setTimeout(() => {
-      dismissed = n;
-      bump((x) => x + 1);
-    }, 12_000);
+    const id = setTimeout(dismiss, 12_000);
     return () => clearTimeout(id);
-  }, [visible, n]);
+  }, [visible, n, dismiss]);
   return (
     <>
       <div className="sr-only" role="status" aria-live="polite" data-testid="travel-live">
@@ -59,10 +55,7 @@ function TravelNote({ withLine }: { withLine: boolean }) {
           <button
             type="button"
             className="link"
-            onClick={() => {
-              dismissed = n;
-              bump((x) => x + 1);
-            }}
+            onClick={dismiss}
           >
             Dismiss
           </button>

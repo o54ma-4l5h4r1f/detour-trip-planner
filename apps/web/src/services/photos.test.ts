@@ -168,10 +168,55 @@ describe('photo service', () => {
     expect(st.calls).toBe(0);
   });
 
-  it('batch done without a photo: no per-card query either (the batch already looked)', async () => {
-    const { p, st } = fake();
-    const s = new PhotoService({ provider: () => p, allowed: () => true, batch: (x) => Promise.resolve(x) });
+  it('batch done without a photo: one per-card lookup of its own; the answer is final only when the details are final', async () => {
+    const { p, st } = fake({ photos: [] });
+    let final = false;
+    const store = new MemStore();
+    const s = new PhotoService({ provider: () => p, storage: store, allowed: () => true, batch: (x) => Promise.resolve(x), final: () => final });
     expect(await s.request(pl('a'), 96)).toBeNull();
-    expect(st.calls).toBe(0);
+    expect(st.calls).toBe(1);
+    expect(s.peekEntry(pl('a'), 96)).toBeUndefined(); // transient: not cached as "no photo"
+    final = true;
+    expect(await s.request(pl('a'), 96)).toBeNull();
+    expect(s.peekEntry(pl('a'), 96)).toBeNull(); // done / none and nothing found: final
+    expect(store.getItem('detour:photos')).toContain('null');
+  });
+
+  it('a stopped details track caches nothing as "no photo"; after recovery the photo appears', async () => {
+    const { p } = fake({ photos: [] });
+    const store = new MemStore();
+    let status: 'error' | 'done' = 'error';
+    let found: string[] = [];
+    const prov: PlacesProvider = { ...p, details: async () => ({ photos: found, photoCredits: [] }) as unknown as PlaceDetails };
+    const s = new PhotoService({ provider: () => prov, storage: store, allowed: () => true, batch: (x) => Promise.resolve(x), final: () => status === 'done' });
+    expect(await s.request(pl('a'), 96)).toBeNull();
+    expect(s.peekEntry(pl('a'), 96)).toBeUndefined();
+    expect(store.getItem('detour:photos') ?? '').not.toContain('null');
+    status = 'done';
+    found = ['https://upload.wikimedia.org/late.jpg'];
+    expect((await s.request(pl('a'), 96))?.url).toContain('late.jpg');
+  });
+
+  it('a card waiting for the enricher batch does not hold a slot: other cards still load (paused enricher)', async () => {
+    const { p, st } = fake();
+    const never = new Promise<Place | undefined>(() => undefined);
+    const s = new PhotoService({ provider: () => p, allowed: () => true, concurrency: 1, batch: (x) => (x.id === 'w' ? never : null) });
+    void s.request(pl('w'), 96);
+    const r = await Promise.race([s.request(pl('b'), 96), new Promise((res) => setTimeout(() => res('starved'), 300))]);
+    expect(r).not.toBe('starved');
+    expect((r as { url: string }).url).toContain('x.jpg');
+    expect(st.calls).toBe(1);
+  });
+
+  it('halt(): queued jobs are dropped without running (counters stay honest)', async () => {
+    const { p, st } = fake({ delay: 20 });
+    const s = new PhotoService({ provider: () => p, concurrency: 1, allowed: () => true });
+    const reqs = ['a', 'b', 'c', 'd'].map((id) => s.request(pl(id), 96));
+    await new Promise((r) => setTimeout(r, 0));
+    s.halt();
+    await Promise.all(reqs);
+    expect(s.lookups).toBe(1);
+    expect(s.peak).toBe(1);
+    expect(st.calls).toBe(1);
   });
 });

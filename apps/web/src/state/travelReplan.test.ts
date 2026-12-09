@@ -12,11 +12,13 @@ import { resetTripRuntime } from './tripSlice';
 const stats = { total: 0, withCoords: 0, recoveredFromUrl: 0, unresolved: 0, duplicatesRemoved: 0, missingCountry: 0, skipped: 0 };
 const S = () => useStore.getState();
 const flush = (ms = 60) => new Promise((r) => setTimeout(r, ms));
-const SLOW = 1.6;
+let SLOW = 1.6;
+/** Seconds added to every real leg on top of SLOW (many small shifts instead of one big one). */
+let ADD = 0;
 
 /** Places ~2-3 km apart so that real road times (1.6x the straight-line estimates) matter. */
-const spread = (n: number): Place[] =>
-  Array.from({ length: n }, (_, i) => place(`p${i}`, 40 + (i % 4) * 0.02, 10 + Math.floor(i / 4) * 0.025, { countryCode: 'AA', city: 'Testville' }));
+const spread = (n: number, step = 1): Place[] =>
+  Array.from({ length: n }, (_, i) => place(`p${i}`, 40 + (i % 4) * 0.02 * step, 10 + Math.floor(i / 4) * 0.025 * step, { countryCode: 'AA', city: 'Testville' }));
 
 function slowRouter() {
   const base = fakeRouting();
@@ -34,9 +36,9 @@ function slowRouter() {
         return qs.map((q) => {
           const e = straightLineLeg({ lat: q.from.lat, lng: q.from.lng }, { lat: q.to.lat, lng: q.to.lng });
           return {
-            walkSec: q.walk ? Math.round(e.walkSec * SLOW) : Infinity,
+            walkSec: q.walk ? Math.round(e.walkSec * SLOW) + ADD : Infinity,
             walkM: q.walk ? Math.round(e.m * SLOW) : Infinity,
-            driveSec: q.drive ? Math.round(e.driveSec * SLOW) : Infinity,
+            driveSec: q.drive ? Math.round(e.driveSec * SLOW) + ADD : Infinity,
             driveM: q.drive ? Math.round(e.m * SLOW) : Infinity,
           };
         });
@@ -48,6 +50,8 @@ function slowRouter() {
 let sr: ReturnType<typeof slowRouter>;
 let replans = 0;
 beforeEach(() => {
+  SLOW = 1.6;
+  ADD = 0;
   sr = slowRouter();
   const eng = createTripEngine({
     routing: sr.router,
@@ -69,12 +73,12 @@ afterEach(() => {
 
 const lateDays = (): number[] => S().plan!.days.flatMap((d, i) => (d.lateMin > 0 && !d.locked ? [i] : []));
 
-function openOn(step: 'setup' | 'plan') {
-  S().loadImport(spread(16), [], stats);
+function openOn(step: 'setup' | 'plan', n = 16, hours = 7, tight = 1) {
+  S().loadImport(spread(n, tight), [], stats);
   S().toggleCountry('AA');
   sr.hold();
   S().setStep('setup');
-  S().setBackBy(S().settings.leaveTime + 7 * 60);
+  S().setBackBy(S().settings.leaveTime + Math.round(hours * 60));
   if (step === 'plan') S().setStep('plan');
 }
 
@@ -94,6 +98,49 @@ describe('real road times re-plan unedited days (never leave an automatic day la
       if (S().travelNote > note) expect(S().announce).toBe('Plan updated with real road times');
     });
   }
+
+  it('many small shifts (+59 s on every leg, none above a minute) still leave no late unlocked day', async () => {
+    SLOW = 1;
+    ADD = 59;
+    // many short visits (15 min each): a day has more than fifteen legs, so the small shifts add up past the planner's 15-minute slack
+    S().loadImport(spread(60, 0.3).map((p) => ({ ...p, category: 'transport' as const })), [], stats);
+    S().toggleCountry('AA');
+    sr.hold();
+    S().setStep('plan');
+    S().setMealBreaks(false);
+    S().setPace('packed');
+    // the latest return time at which some day has no slack on the estimates: the accumulated shifts, not any single leg, make it late
+    let best = { b: 0, slack: Infinity };
+    for (let b = 910; b >= 880 && best.slack > 0; b--) {
+      S().setBackBy(b);
+      const slack = b - Math.max(...S().plan!.days.map((d) => d.back));
+      if (slack < best.slack) best = { b, slack };
+    }
+    S().setBackBy(best.b);
+    expect(best.slack).toBeLessThan(2);
+    expect(lateDays()).toEqual([]);
+    const before = replans;
+    sr.release();
+    await flush(300);
+    expect(S().travelReal).toBe(true);
+    expect(S().manualEdits).toBe(false);
+    expect(replans).toBeGreaterThan(before);
+    expect(lateDays()).toEqual([]);
+  });
+
+  it('the dismissed note marker lives in the store and is reset by start over / a new import', () => {
+    useStore.setState({ travelNote: 2 });
+    S().dismissTravelNote();
+    expect(S().travelNoteSeen).toBe(2);
+    S().startOver();
+    expect(S().travelNote).toBe(0);
+    expect(S().travelNoteSeen).toBe(0);
+    useStore.setState({ travelNote: 1 }); // the first note of the new trip is not suppressed by the old dismissal
+    expect(S().travelNote).toBeGreaterThan(S().travelNoteSeen);
+    S().dismissTravelNote();
+    S().loadImport(spread(4), [], stats);
+    expect(S().travelNoteSeen).toBe(0);
+  });
 
   it('manual edit: order stays identical, the late flag shows', async () => {
     openOn('plan');

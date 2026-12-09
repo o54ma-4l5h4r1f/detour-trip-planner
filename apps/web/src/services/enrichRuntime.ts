@@ -5,7 +5,7 @@ import { forcedOff } from '../state/lookupFlags';
 import { useStore, type State } from '../state/store';
 import { Enricher, type EnrichProvider } from './enrich';
 import { getPlaces } from './places';
-import { lookupsAllowed } from './lookupGate';
+import { lookupsAllowed, resolveAllowed } from './lookupGate';
 import { nominatimDetails } from './nominatimDetails';
 
 /**
@@ -49,9 +49,13 @@ export function startEnrichment(): void {
   wired = true;
   const e = getEnricher();
   e.setEnabled(lookupsActive(useStore.getState()));
+  e.setResolveEnabled(resolveAllowed(useStore.getState()));
   let timer: ReturnType<typeof setTimeout> | undefined;
   useStore.subscribe((s, prev) => {
-    if (s.lookups !== prev.lookups) e.setEnabled(lookupsActive(s));
+    if (s.lookups !== prev.lookups) {
+      e.setEnabled(lookupsActive(s));
+      e.setResolveEnabled(resolveAllowed(s));
+    }
     if (Object.keys(prev.enrich).length > 0 && Object.keys(s.enrich).length === 0 && s.places !== prev.places) {
       e.stop(); // a new import / start over: forget everything in flight
       e.start();

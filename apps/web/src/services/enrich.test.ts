@@ -155,6 +155,7 @@ describe('queue priorities', () => {
     const prov = new FakeProvider();
     e = new Enricher(host, prov, geo, FAST);
     e.setEnabled(false);
+    e.setResolveEnabled(false);
     e.start();
     e.requestResolve();
     await new Promise((r) => setTimeout(r, 60));
@@ -164,6 +165,29 @@ describe('queue priorities', () => {
     e.setEnabled(true);
     await until(() => host.get().enrich.a?.details === 'done');
     expect(prov.calls.flat().map((r) => r.name)).toContain('Invented Bar'); // asked for while off: sent only now
+  });
+});
+
+describe('by-name resolution is its own, narrower permission', () => {
+  it('lookups not accepted but name search allowed: only the asked names are searched; no details, no city, no photos', async () => {
+    const host = mkHost({ places: [place('a', 10)], unresolved: [place('n', 0, { coords: null, coordsSource: 'none', name: 'Invented Bar' })] });
+    const prov = new FakeProvider();
+    const opts: Array<{ photos?: boolean }> = [];
+    const orig = prov.detailsBatch;
+    prov.detailsBatch = (refs, o) => (opts.push(o as { photos?: boolean }), orig(refs, o));
+    e = new Enricher(host, prov, geo, FAST);
+    e.setEnabled(false);
+    e.setResolveEnabled(true);
+    e.start();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(prov.calls).toHaveLength(0); // nothing before the click
+    e.requestResolve();
+    await until(() => prov.calls.length > 0);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(prov.calls.flat().map((r) => r.name)).toEqual(['Invented Bar']);
+    expect(opts.every((o) => !o.photos)).toBe(true);
+    expect(host.get().enrich.a).toBeUndefined();
+    expect(geo.calls).toHaveLength(0);
   });
 });
 

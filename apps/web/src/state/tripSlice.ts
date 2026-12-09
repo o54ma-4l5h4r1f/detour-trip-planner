@@ -40,9 +40,13 @@ export interface TripUi {
   announce: string;
   /** Bumped when real road times re-planned the days by themselves (0 = none yet): drives the announcement and the plan note. */
   travelNote: number;
+  /** The `travelNote` value whose plan note the user dismissed (or that faded): the note shows while travelNote is above it. */
+  travelNoteSeen: number;
 }
 
 export interface TripActions {
+  /** Hide the "plan updated with real road times" note (up to the current travelNote). */
+  dismissTravelNote(): void;
   ensureTrip(): void;
   /** Recompute the plan from persisted fields (after hydrate); keeps manual order. */
   recomputePlan(): void;
@@ -97,6 +101,7 @@ export const emptyTrip = (): TripFields & TripUi => ({
   travelPartial: false,
   announce: '',
   travelNote: 0,
+  travelNoteSeen: 0,
 });
 
 type TripMembers = Partial<Pick<TripFields, 'assignments' | 'leftover'>>;
@@ -232,31 +237,18 @@ function startRefine(set: SetFn, get: GetFn, force = false): void {
   }, () => legsOfPlan(get().plan));
 }
 
-/** Largest change (seconds) of any leg between two plans of the same shape; Infinity when the shape differs. */
-function legShift(a: PlanResult | null, b: PlanResult | null): number {
-  if (!a || !b) return Infinity;
-  const la = a.days.flatMap((d) => [...d.stops.map((s) => s.legIn), d.legBack]);
-  const lb = b.days.flatMap((d) => [...d.stops.map((s) => s.legIn), d.legBack]);
-  if (la.length !== lb.length) return Infinity;
-  let m = 0;
-  for (let i = 0; i < la.length; i++) {
-    if (la[i]!.fromId !== lb[i]!.fromId || la[i]!.toId !== lb[i]!.toId) return Infinity;
-    m = Math.max(m, Math.abs(la[i]!.durationSec - lb[i]!.durationSec));
-  }
-  return m;
-}
-
 /**
  * Better travel times arrived and the user has not edited the plan: when timing the same order with them would leave an
  * unlocked day late, re-plan (on whatever step the user is on) so an automatically planned day is never late because of
- * the estimates it was built on. At most once per data batch, and only when some leg of the plan moved by more than a
- * minute; otherwise the order is kept and only re-timed (no reshuffling for its own sake). Locked days are kept verbatim.
+ * the estimates it was built on. The decision is on the resulting timed plan (not on how far one batch moved a leg: many
+ * small shifts add up), at most one re-plan per data batch; when no unlocked day is late the order is kept and only
+ * re-timed (no reshuffling for its own sake). Locked days are kept verbatim.
  */
 function onBetterTravel(set: SetFn, get: GetFn): void {
   const before = get();
   const timed = getEngine().reschedule(tripStateOf(before), before.assignments, before.leftover);
   const late = timed.days.some((d) => d.lateMin > 0 && !d.locked);
-  if (!late || legShift(before.plan, timed) <= 60) return reschedule(set, get);
+  if (!late) return reschedule(set, get);
   const focus = rememberFocus();
   const order = JSON.stringify(before.assignments.map((a) => a.placeIds)) + JSON.stringify(before.leftover);
   runReplan(set, get, {});
@@ -376,6 +368,7 @@ export function createTripSlice(set: SetFn, get: GetFn): TripActions {
   };
 
   return {
+    dismissTravelNote: () => set({ travelNoteSeen: get().travelNote }),
     ensureTrip: () => {
       const s = get();
       const scope = selectScope(s);

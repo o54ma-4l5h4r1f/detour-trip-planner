@@ -168,13 +168,30 @@ test.describe('privacy: what is sent', () => {
     await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
     await selectTurkey(page);
     await expect(page.getByTestId('lookups-notice')).toBeVisible();
-    await expect(page.getByTestId('enrich-status')).toContainText('Place lookups are waiting for your OK above');
+    const status = page.getByTestId('enrich-status');
+    await expect(status).toContainText('Place lookups need your OK');
+    await expect(status.getByRole('button', { name: 'OK' })).toBeVisible();
+    await expect(status.getByRole('button', { name: 'Turn off' })).toBeVisible();
+    await expect(status.getByRole('link', { name: 'What is sent?' })).toBeVisible();
     await page.waitForTimeout(6000);
     await toBoard(page);
     await page.waitForTimeout(6000);
     expect(lookupHosts(seen)).toEqual([]);
     expect(seen.lookups).toEqual([]);
     await expect(page.locator('.ict.ph[data-photo="yes"]')).toHaveCount(0);
+
+    // Setup has no notice of its own: the status line carries the choice, reachable by keyboard
+    await page.locator('.steps button', { hasText: 'Trip setup' }).click();
+    await expect(page.getByTestId('lookups-notice')).toHaveCount(0);
+    const setupStatus = page.getByTestId('enrich-status');
+    await expect(setupStatus).toContainText('Place lookups need your OK');
+    await setupStatus.getByRole('button', { name: 'OK' }).focus();
+    await expect(setupStatus.getByRole('button', { name: 'OK' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(setupStatus.getByRole('button', { name: 'Turn off' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(setupStatus.getByRole('link', { name: 'What is sent?' })).toBeFocused();
+    expect(seen.lookups).toEqual([]);
 
     // OK (on Explore): lookups begin, only for the selected scope
     await page.locator('.steps button', { hasText: 'Explore' }).click();
@@ -184,6 +201,37 @@ test.describe('privacy: what is sent', () => {
     const all = seen.lookups.join('\n');
     expect(all).not.toMatch(/37\.9[78]|23\.7[34]/);
     for (const n of [OFFSCOPE, 'Offscope', OFFSCOPE_NAME_ONLY, ONSCOPE_NAME_ONLY]) expect(all).not.toContain(n);
+  });
+
+  test('notice unanswered: "Find on map" sends only Nominatim name searches; the notice stays and nothing else starts', async ({ page }) => {
+    const seen = await record(page);
+    await page.goto('./');
+    await page.locator('#file').setInputFiles(FILE);
+    await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+    await selectTurkey(page);
+    await expect(page.getByTestId('lookups-notice')).toBeVisible();
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await page.locator('.orphans li', { hasText: ONSCOPE_NAME_ONLY }).getByRole('button', { name: 'Find on map' }).click();
+    await expect.poll(() => seen.lookups.filter((l) => /nominatim\.openstreetmap\.org\/search/.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(5000);
+    expect(seen.lookups.every((l) => /nominatim\.openstreetmap\.org\/search/.test(l))).toBe(true);
+    expect(seen.lookups.join('\n')).toContain(ONSCOPE_NAME_ONLY);
+    expect(seen.lookups.join('\n')).not.toContain(OFFSCOPE_NAME_ONLY);
+    expect([...seen.hosts].filter((h) => LOOKUP_HOSTS.test(h) && !/nominatim/.test(h))).toEqual([]);
+    await expect(page.getByTestId('lookups-notice')).toBeVisible(); // still unanswered
+    await expect(page.getByTestId('enrich-status')).toContainText('Place lookups need your OK');
+  });
+
+  test('switch OFF: "Find on map" stays disabled and says why', async ({ page }) => {
+    const seen = await record(page);
+    await page.goto('./');
+    await page.locator('#file').setInputFiles(FILE);
+    await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('lookups-notice').getByRole('button', { name: 'Turn off' }).click();
+    await selectTurkey(page);
+    await expect(page.getByTestId('resolve-off')).toContainText('Trip menu');
+    await expect(page.getByRole('button', { name: 'Find these on the map' })).toBeDisabled();
+    expect(seen.lookups).toEqual([]);
   });
 
   test('turning the switch off on the Board stops further lookups; thumbnails show placeholders', async ({ page }) => {
