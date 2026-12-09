@@ -31,8 +31,8 @@ class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
 }
 
 /**
- * Real road times re-planned the days by themselves: a short, non-blocking line (fades after a while, or dismiss it)
- * and a polite announcement. Nothing here takes focus.
+ * Real road times re-planned the days by themselves: a polite announcement and the timer that fades the visible note
+ * (`TravelBanner`, at the top of the card). Nothing here takes focus.
  */
 function TravelNote({ withLine }: { withLine: boolean }) {
   const n = useStore((s) => s.travelNote);
@@ -49,18 +49,6 @@ function TravelNote({ withLine }: { withLine: boolean }) {
       <div className="sr-only" role="status" aria-live="polite" data-testid="travel-live">
         {n > 0 ? <span key={n}>Plan updated with real road times</span> : null}
       </div>
-      {visible && (
-        <div className="note" data-testid="travel-note">
-          Plan updated with real road times.{' '}
-          <button
-            type="button"
-            className="link"
-            onClick={dismiss}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
     </>
   );
 }

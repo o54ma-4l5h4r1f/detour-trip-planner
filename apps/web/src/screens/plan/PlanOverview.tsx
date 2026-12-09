@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Place } from '@detour/shared';
-import { dayColour } from '../../lib/constants';
+import { dayColour, dayInk } from '../../lib/constants';
 import { useStore } from '../../state/store';
 import { selectDayViews } from '../../state/tripSelectors';
 import { PlanTabs } from './PlanTabs';
@@ -8,7 +8,7 @@ import { StopRow } from './StopRow';
 import { refocus, usePlan, useRoving } from './PlanContext';
 import { overviewDay, overviewStats, planHeading, stopHasWarning, unfitNote } from './model';
 import { useTripWeather } from './useTripWeather';
-import { Wx } from './shared';
+import { TravelBanner, Wx } from './shared';
 import type { StopItem } from '../../engine';
 
 function Footer() {
@@ -117,6 +117,7 @@ export function PlanOverview() {
         <PlanTabs days={days} />
       </div>
       <div className="pbody" ref={rove.ref} onKeyDown={rove.onKeyDown} onFocus={rove.onFocus}>
+        <TravelBanner />
         <div className="mute" style={{ fontSize: 12, marginTop: 10 }}>
           Drag a place onto another day to move it, or{' '}
           <button type="button" className="link" onClick={() => setPlanView('board')}>
@@ -131,7 +132,7 @@ export function PlanOverview() {
           return (
             <div key={d} {...dnd.dropProps({ day: d }, 'day')} data-testid="plan-day" data-day={d}>
               <button type="button" className="dh" aria-label={`Open Day ${d + 1}, ${v.dateLabel}`} onClick={() => setPlanView(d)}>
-                <span className="dn" style={{ background: dayColour(d) }}>
+                <span className="dn" style={{ background: dayColour(d), color: dayInk(d) }}>
                   {d + 1}
                 </span>
                 <span>

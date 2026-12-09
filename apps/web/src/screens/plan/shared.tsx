@@ -1,4 +1,5 @@
 import type { DayWeather } from '../../engine';
+import { useStore } from '../../state/store';
 import { weatherView } from './model';
 import { usePlan } from './PlanContext';
 
@@ -51,5 +52,21 @@ export function MoveSelect({
       ))}
       {current !== -1 && <option value={-1}>Later</option>}
     </select>
+  );
+}
+
+/** "Plan updated with real road times": inside the card (the panel itself ignores pointer events), above the day list. */
+export function TravelBanner() {
+  const n = useStore((s) => s.travelNote);
+  const seen = useStore((s) => s.travelNoteSeen);
+  const dismiss = useStore((s) => s.dismissTravelNote);
+  if (n <= seen) return null;
+  return (
+    <div className="note travel-banner" data-testid="travel-note">
+      Plan updated with real road times.{' '}
+      <button type="button" className="link" onClick={dismiss}>
+        Dismiss
+      </button>
+    </div>
   );
 }

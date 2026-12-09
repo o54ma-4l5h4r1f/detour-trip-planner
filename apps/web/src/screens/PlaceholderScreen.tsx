@@ -1,4 +1,4 @@
-import { dayColour } from '../lib/constants';
+import { dayColour, dayInk } from '../lib/constants';
 import { STEPS, useStore, type Step } from '../state/store';
 import { selectDayViews } from '../state/tripSelectors';
 
@@ -16,7 +16,7 @@ function PlanList() {
         {days.map((d) => (
           <div className="day" key={d.index} data-testid="plan-day">
             <div className="dh">
-              <span className="dn" style={{ background: dayColour(d.index) }}>
+              <span className="dn" style={{ background: dayColour(d.index), color: dayInk(d.index) }}>
                 {d.index + 1}
               </span>
               <span>
@@ -40,7 +40,7 @@ function PlanList() {
                   <div className="sr" key={it.placeId}>
                     <i>{it.index + 1}</i>
                     <b className="ic2" />
-                    <span>{name(it.placeId)}</span>
+                    <span dir="auto">{name(it.placeId)}</span>
                     <em style={{ color: 'var(--mute)' }}>{it.arriveText}</em>
                   </div>
                 ))}

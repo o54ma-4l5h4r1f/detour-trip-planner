@@ -60,7 +60,7 @@ export function CountryList() {
                         onFocus={() => setHoverCity({ cc, city })}
                         onBlur={() => setHoverCity(null)}
                       >
-                        {city}
+                        <bdi dir="auto">{city}</bdi>
                         <span>{m}</span>
                       </button>
                     );

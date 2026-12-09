@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PlacesCapabilities } from '@detour/providers';
 import { fmtDur } from '../../engine';
+import { CategoryIcon } from '../CategoryIcon';
 import { dayColour } from '../../lib/constants';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { useLookupsAllowed } from '../../services/lookupGate';
@@ -57,7 +58,7 @@ function Gallery({ data }: { data: SheetData }) {
   return (
     <>
       <div className="ph hero" data-testid="sheet-hero" data-photo={hero ? 'yes' : 'no'}>
-        {hero ? <img src={safeHttpUrl(hero.url)} alt="" draggable={false} onError={() => bad(hero.url)} /> : <span>No photo</span>}
+        {hero ? <img src={safeHttpUrl(hero.url)} alt="" draggable={false} onError={() => bad(hero.url)} /> : <CategoryIcon category={data.category} size={26} />}
         {safeHttpUrl(hero?.credit) && (
           <a className="credit" href={safeHttpUrl(hero?.credit)} target="_blank" rel="noopener noreferrer">
             Photo: Wikimedia Commons
@@ -163,7 +164,7 @@ export function PlaceSheet(p: SheetProps) {
         <div className="pbody" style={{ padding: '0 0 18px' }}>
           <Gallery data={d} />
           <div style={{ padding: '0 22px' }}>
-            <h2 className="serif" id="sheet-title" style={{ fontSize: 30, lineHeight: 1.05, margin: '0 0 6px', fontWeight: 400 }}>
+            <h2 className="serif" id="sheet-title" dir="auto" style={{ fontSize: 30, lineHeight: 1.05, margin: '0 0 6px', fontWeight: 400 }}>
               {d.name}
             </h2>
             {ratingLine(d, caps)}
@@ -196,7 +197,7 @@ export function PlaceSheet(p: SheetProps) {
               <div className="fact">
                 <span>Nearest saved place</span>
                 <b>
-                  {fits.nearest.place.name} · {legText(fits.nearest.leg)}
+                  <span dir="auto">{fits.nearest.place.name}</span> · <span className="nowrap">{legText(fits.nearest.leg)}</span>
                 </b>
               </div>
             )}
@@ -230,7 +231,7 @@ export function PlaceSheet(p: SheetProps) {
             {d.address && (
               <>
                 <div className="lbl">Address</div>
-                <div className="ps" style={{ whiteSpace: 'normal' }}>
+                <div className="ps" dir="auto" style={{ whiteSpace: 'normal' }}>
                   {d.address}
                 </div>
               </>

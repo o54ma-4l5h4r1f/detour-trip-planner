@@ -50,7 +50,7 @@ export function UnresolvedNotice() {
         <ul className="orphans">
           {unresolved.map((p) => (
             <li key={p.id}>
-              <span>{p.name}</span>
+              <span dir="auto">{p.name}</span>
               <button type="button" className="link" disabled={!canLook} onClick={() => ask([p.id])}>
                 Find on map
               </button>

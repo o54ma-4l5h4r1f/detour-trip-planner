@@ -51,7 +51,7 @@ export function StopRow({
       <b className="ic2">
         <CategoryIcon category={place.category} size={14} />
       </b>
-      <span>
+      <span dir="auto">
         {place.mustSee ? '★ ' : ''}
         {place.name}
       </span>

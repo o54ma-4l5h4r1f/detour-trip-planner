@@ -11,6 +11,7 @@ import { isMapAlive } from './mapRegistry';
 function textEl(text: string): HTMLElement {
   const el = document.createElement('span');
   el.textContent = text;
+  el.dir = 'auto';
   return el;
 }
 

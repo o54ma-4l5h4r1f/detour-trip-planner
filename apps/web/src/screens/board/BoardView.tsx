@@ -6,6 +6,7 @@ import { getEngine } from '../../state/engine';
 import { useStore } from '../../state/store';
 import { planDayOf, selectDayViews, selectLookup } from '../../state/tripSelectors';
 import type { DayWeather } from '../../engine/weather';
+import { inkOn } from '../../lib/constants';
 import { refocus } from '../plan/PlanContext';
 import { buildBoard, type BoardCard, type BoardColumn } from './model';
 
@@ -54,6 +55,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
       <div style={{ minWidth: 0 }}>
         <div
           className="pn"
+          dir="auto"
           role="button"
           tabIndex={0}
           onClick={() => fly()}
@@ -67,7 +69,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
           {card.mustSee ? '★ ' : ''}
           {name}
         </div>
-        <div className="ps">
+        <div className="ps" dir="auto">
           {card.arrive ? (
             <>
               <span className="mono">{card.arrive}</span> · {card.dwell} · {card.typeLabel}
@@ -111,7 +113,7 @@ function Column({ col, days, dnd, onNudge, onMove, onTidy, onLock }: Omit<CardPr
   return (
     <div className="col" style={{ ['--dc' as string]: col.colour }} data-testid="board-col" data-day={d}>
       <div className="colh">
-        <span className="dn" style={{ background: 'var(--dc)', width: 32, height: 32, fontSize: 19, borderRadius: 10 }}>
+        <span className="dn" style={{ background: 'var(--dc)', color: inkOn(col.colour), width: 32, height: 32, fontSize: 19, borderRadius: 10 }}>
           {d + 1}
         </span>
         <div style={{ minWidth: 0, flex: 1 }}>

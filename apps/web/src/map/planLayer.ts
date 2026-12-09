@@ -2,7 +2,7 @@ import L from 'leaflet';
 import { isMapAlive } from './mapRegistry';
 import { stayNodeId, type Leg, type LatLng, type Place, type PlanResult, type Settings, type Stay } from '@detour/shared';
 import type { RouteGeometryStore } from '../engine';
-import { dayColour } from '../lib/constants';
+import { dayColour, dayInk, dayRouteColour } from '../lib/constants';
 import { iconSvg } from '../lib/icons';
 import { markup } from './dom';
 import type { PinMode } from '../state/store';
@@ -164,9 +164,10 @@ export class PlanLayer {
     const d = this.data;
     if (!d) return;
     const solid = cssVar('--solid');
+    const dark = document.body.dataset.theme === 'dark';
     for (const { day, leg, from, to } of this.legs()) {
       const dim = typeof d.view === 'number' && d.view !== day;
-      const col = dayColour(day);
+      const col = dayRouteColour(day, dark);
       const g = d.routes.peek(leg.mode, from, to);
       if (g.real) this.realLegs++;
       if (leg.mode === 'walk') {
@@ -204,7 +205,7 @@ export class PlanLayer {
           r.style.background = col;
           r.style.color = col;
           const s = r.firstElementChild as HTMLElement;
-          s.style.color = '#fff';
+          s.style.color = dayInk(day);
           s.style.display = 'grid';
         });
         put(p, pin, 26, dim ? 0 : 600);
@@ -224,6 +225,7 @@ export class PlanLayer {
       });
       const tip = document.createElement('span');
       tip.textContent = s.name;
+      tip.dir = 'auto';
       m.bindTooltip(tip, { className: 'halo', direction: 'top', offset: [0, -18] });
       m.on('dragend', () => {
         const ll = m.getLatLng();

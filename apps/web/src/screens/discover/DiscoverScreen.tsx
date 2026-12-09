@@ -233,7 +233,7 @@ export function DiscoverScreen() {
         <section className="card" aria-label="Discover">
           <div className="phead">
             <h1>Find more to add</h1>
-            <p>
+            <p dir="auto">
               Around {stay?.name ?? 'your stay'}
               {city ? ` · ${city}` : ''}. Click a place for details.
             </p>
@@ -272,7 +272,7 @@ export function DiscoverScreen() {
                 </button>
               ))}
             </div>
-            <div className="field">
+            <div className="field aligned">
               {caps.ratings ? (
                 <div>
                   <div className="lbl" id="lbl-min">
@@ -442,6 +442,7 @@ export function DiscoverScreen() {
                     <div style={{ minWidth: 0 }}>
                       <div
                         className="pn"
+                        dir="auto"
                         role="button"
                         tabIndex={0}
                         data-sel={sel === (savedHere?.id ?? r.id)}

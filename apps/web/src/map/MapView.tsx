@@ -29,6 +29,9 @@ function panelPad(): number {
   return card && panel && getComputedStyle(panel).display !== 'none' ? panel.offsetWidth + 50 : 70;
 }
 
+/** Pixels a popup needs above its pin (type / must-see / stay / move-to rows). */
+const POPUP_ROOM = 230;
+
 export function MapView() {
   const el = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -332,10 +335,23 @@ export function MapView() {
       );
     }
     const zoom = Math.max(map.getZoom(), 15);
-    // with the planning board open, centre the pin in the strip of map above it
-    const boardH = document.getElementById('board')?.offsetHeight ?? 0;
+    // put the pin where its popup (above the pin) fits the part of the map no card covers:
+    // right of the panel, left of the Discover sheet, above the planning board
     const at = L.latLng(pl.coords.lat, pl.coords.lng);
-    const target = boardH ? map.unproject(map.project(at, zoom).add([0, boardH / 2]), zoom) : at;
+    const size = map.getSize();
+    const rect = (id: string): DOMRect | null => {
+      const e = document.getElementById(id);
+      return e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect() : null;
+    };
+    const sheet = rect('sheet');
+    const board = rect('board');
+    const left = panelPad();
+    const right = sheet ? sheet.left - 16 : size.x - 16;
+    const top = 76;
+    const bottom = (board ? board.top : size.y) - 16;
+    const cx = (left + right) / 2;
+    const cy = Math.min(bottom - 30, Math.max((top + bottom) / 2, top + POPUP_ROOM));
+    const target = map.unproject(map.project(at, zoom).add([size.x / 2 - cx, size.y / 2 - cy]), zoom);
     map.flyTo(target, zoom, { duration: 0.6 });
   }, [focusPlace]);
 

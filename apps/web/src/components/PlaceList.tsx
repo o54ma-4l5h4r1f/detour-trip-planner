@@ -32,8 +32,8 @@ function Row({ p }: { p: Place }) {
         <CategoryIcon category={p.category} size={16} />
       </span>
       <div style={{ minWidth: 0 }}>
-        <div className="pn">{p.name}</div>
-        <div className="ps">
+        <div className="pn" dir="auto">{p.name}</div>
+        <div className="ps" dir="auto">
           {CATEGORY_LABEL[p.category]} · {p.city ?? '—'} · {regionName(p.countryCode ?? '')}
           {p.coordsSource === 'lookup' && (
             <>

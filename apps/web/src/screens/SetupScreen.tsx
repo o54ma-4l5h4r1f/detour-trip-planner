@@ -188,7 +188,7 @@ export function SetupScreen() {
               <div className="stayc" role="listitem" key={st.id} data-testid="stay-row">
                 <div className="pin stay">{stays.length > 1 ? i + 1 : 'H'}</div>
                 <div style={{ minWidth: 0 }}>
-                  <div className="pn">{st.name}</div>
+                  <div className="pn" dir="auto">{st.name}</div>
                   <div className="ps">
                     {i === 0 ? (
                       'From day 1'
@@ -242,6 +242,7 @@ export function SetupScreen() {
           </div>
           <select
             id="stay-at-place"
+            className="sel"
             aria-label="Use a saved place as your stay"
             value=""
             onChange={(e) => {

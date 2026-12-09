@@ -58,15 +58,15 @@ export function EnrichStatus() {
   if (waiting && p.scope > 0)
     return (
       <div className="enrich" data-testid="enrich-status" data-working="false">
-        <div className="enrich-row">
-          <span className="mute">Place lookups need your OK — </span>
+        <div className="enrich-row ask">
+          <span className="mute">Place lookups need your OK</span>
           <button type="button" className="link" onClick={() => answer(false)}>
             OK
-          </button>{' '}
+          </button>
           <button type="button" className="link" onClick={() => answer(true)}>
             Turn off
           </button>
-          <span className="mute"> · </span>
+          <span className="mute">·</span>
           <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer">
             What is sent?
           </a>

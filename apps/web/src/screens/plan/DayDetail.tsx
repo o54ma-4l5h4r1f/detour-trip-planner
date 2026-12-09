@@ -1,7 +1,7 @@
 import { CATEGORY_LABEL, type Day, type Place } from '@detour/shared';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { fmtDur, formatMoney, type DayView, type LegItem, type StopItem, type TimelineItem } from '../../engine';
-import { dayColour } from '../../lib/constants';
+import { dayColour, inkOn } from '../../lib/constants';
 import { regionName } from '../../lib/regions';
 import { useStore } from '../../state/store';
 import { stayCity } from '../../state/tripSlice';
@@ -10,7 +10,7 @@ import { PlanTabs } from './PlanTabs';
 import { usePlan, useRoving } from './PlanContext';
 import { dayFootnote, dayStats, hoursLabel, visitStart } from './model';
 import { useTripWeather } from './useTripWeather';
-import { MoveSelect, Wx } from './shared';
+import { MoveSelect, TravelBanner, Wx } from './shared';
 
 const STAY_NODE = { width: 26, height: 26, fontSize: 16, borderRadius: 8, border: 0 } as const;
 
@@ -68,7 +68,7 @@ function Stop({
       <div className="t">{it.arriveText}</div>
       <div className="rail">
         <div className={`pin num node ${must ? 'must' : ''}`} style={{ background: col, color: col, border: 0 }}>
-          <span style={{ color: '#fff', display: 'grid' }}>
+          <span style={{ color: inkOn(col), display: 'grid' }}>
             {pinMode === 'icons' && place ? <CategoryIcon category={place.category} size={14} /> : it.index + 1}
           </span>
         </div>
@@ -95,6 +95,7 @@ function Stop({
         <div className="rowb">
           <div
             className="pn"
+            dir="auto"
             role="button"
             tabIndex={0}
             style={{ cursor: 'pointer' }}
@@ -176,10 +177,10 @@ function row(
             </div>
           </div>
           <div className="c">
-            <div className="pn" style={{ whiteSpace: 'normal' }}>
+            <div className="pn" dir="auto" style={{ whiteSpace: 'normal' }}>
               Leave {it.name}
             </div>
-            <div className="ps">{stayCityOf(it.stayId)}</div>
+            <div className="ps" dir="auto">{stayCityOf(it.stayId)}</div>
           </div>
         </div>
       );
@@ -191,7 +192,7 @@ function row(
           <div className="t">{it.timeText}</div>
           <div className="rail" />
           <div className="c">
-            <div className="meal">
+            <div className="meal" dir="auto">
               {it.name} · {it.durationMin} min held
             </div>
           </div>
@@ -207,7 +208,7 @@ function row(
             </div>
           </div>
           <div className="c">
-            <div className="pn" style={{ whiteSpace: 'normal' }}>
+            <div className="pn" dir="auto" style={{ whiteSpace: 'normal' }}>
               {it.moved ? 'Check in at' : 'Back at'} {it.name}
             </div>
             {it.moved && <span className="tag x">New stay tonight</span>}
@@ -297,6 +298,7 @@ export function DayDetail({ d }: { d: number }) {
         <PlanTabs days={plan.days.length} />
       </div>
       <div className="pbody" style={{ ['--dc' as string]: col, paddingTop: 16 }} ref={rove.ref} onKeyDown={rove.onKeyDown} onFocus={rove.onFocus}>
+        <TravelBanner />
         {free ? (
           <p className="mute" {...dnd.dropProps({ day: d }, 'mute')}>
             A free day. Drag places onto the Day {d + 1} tab from another day, or use “Move to…” on any place.

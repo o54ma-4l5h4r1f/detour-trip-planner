@@ -22,8 +22,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 /** Popup DOM (prototype structure). Built with textContent only, so names/addresses are never parsed as HTML. */
 export function buildPopup(p: Place, isStay: boolean, h: PopupHandlers): HTMLElement {
   const root = el('div', 'pop');
-  root.appendChild(el('h3', undefined, p.name));
+  const h3 = el('h3', undefined, p.name);
+  h3.dir = 'auto';
+  root.appendChild(h3);
   const ps = el('div', 'ps');
+  ps.dir = 'auto';
   ps.append(`${p.city ?? ''}${p.city ? ' · ' : ''}${regionName(p.countryCode ?? '')}`);
   if (p.address) {
     ps.appendChild(document.createElement('br'));

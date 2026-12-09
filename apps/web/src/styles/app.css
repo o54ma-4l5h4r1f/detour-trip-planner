@@ -91,6 +91,8 @@ label.lbl{cursor:pointer}
 .enrich-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .enrich-row .mute{min-width:0}
 .enrich-row .link{white-space:nowrap}
+/* enrichment prompt (defect 6): one start-aligned wrapping line instead of space-between */
+.enrich-row.ask{justify-content:flex-start;flex-wrap:wrap;gap:6px}
 .tmenu-wrap{position:relative}
 .tmenu{position:absolute;right:0;top:calc(100% + 8px);width:250px;max-height:none;padding:6px;z-index:1200;overflow:visible}
 .tmenu [role=menuitem]{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:8px;font-weight:600;font-size:13px;color:var(--ink)}
@@ -116,4 +118,42 @@ label.lbl{cursor:pointer}
 .tmenu .tprivacy .rowb{gap:10px}
 .tmenu .tprivacy p{margin:4px 0 6px;font-size:12px}
 .tmenu .tog:disabled{opacity:.45;cursor:not-allowed}
-.persist-note{position:fixed;left:16px;bottom:16px;max-width:360px;z-index:1100;margin:0;box-shadow:var(--shadow)}
+
+/* ---- design review fixes ---- */
+/* Defect 1: native controls follow the theme (selects, options, scrollbars, date/time pickers); option colours both themes */
+body[data-theme=dark]{color-scheme:dark}
+select{color:var(--ink)}
+option,optgroup{background:var(--solid);color:var(--ink)}
+#stay-at-place{display:block;width:100%;margin:0 0 10px;font-size:13px}
+.bc .ict select{color:var(--ink)}
+/* Defects 7 and 10: text on the accent is >= 4.5:1 (light: a slightly deeper fill; dark: paper-coloured text); light warn text on its tint */
+:root{--warn:#8f4f00;--accent-fill:#c4401a;--on-accent:#fff}
+body[data-theme=dark]{--accent-fill:var(--accent);--on-accent:var(--paper)}
+.crow.on .cc,.tag.x,.pop .acts button.on,.cand.sel,.hot .cand,#pickbar,.skip,.pin.ic,.pin.dot.must:not(.hollow){background:var(--accent-fill);color:var(--on-accent)}
+.cand.sel,.hot .cand{border-color:var(--accent-fill)}
+.pin.ic.hollow{background:var(--solid);color:var(--accent)}
+/* Defect 2: the "trip too large" note is opaque and sits under the panel / board (they make room via --pn-h) */
+.persist-note{position:fixed;left:16px;bottom:16px;width:400px;max-width:calc(100vw - 32px);z-index:1100;margin:0;box-shadow:var(--shadow);background:linear-gradient(var(--warn-bg),var(--warn-bg)),var(--solid)}
+@media(max-width:1000px){.persist-note{width:340px}}
+@media(max-width:900px){.persist-note{width:min(320px,calc(100vw - 32px))}}
+body[data-persist] #panel{bottom:calc(16px + var(--pn-h,0px))}
+body[data-persist] #board{bottom:calc(16px + var(--pn-h,0px));height:calc(max(58vh,min(480px,calc(100vh - 92px))) - var(--pn-h,0px))}
+/* Defect 3: the road-times note lives in the card, opaque */
+.travel-banner{margin:10px 0 2px;background:linear-gradient(var(--warn-bg),var(--warn-bg)),var(--solid)}
+/* Defect 5: while the Discover sheet is open the zoom control and attribution sit left of it */
+body:has(#sheet) .leaflet-bottom.leaflet-right{right:376px}
+@media(max-width:1100px){body:has(#sheet) .leaflet-bottom.leaflet-right{right:316px}}
+/* Defect 9: focus rings that are not clipped by overflow:hidden parents or the viewport */
+#map:focus-visible,.leaflet-container:focus-visible{outline-offset:-3px}
+.stepper button:focus-visible,.mini button:focus-visible,.leaflet-bar a:focus-visible{outline-offset:-3px}
+input[type=text]:focus-visible,input[type=date]:focus-visible,input[type=time]:focus-visible,input[type=number]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* Defect 11: quiet controls stay readable (>= 4.5:1) */
+.bq{opacity:.75}
+.chip span{opacity:1}
+/* Defect 12: "Nearest saved place" keeps its travel part on one line; Discover slider labels share baselines; Import privacy spacing */
+.nowrap{white-space:nowrap}
+.fact b{min-width:0}
+.field.aligned{grid-template-rows:auto auto auto;row-gap:0}
+.field.aligned>div{display:grid;grid-template-rows:subgrid;grid-row:span 3}
+.field.aligned .lbl{align-self:end}
+.imp ol+p{margin-top:22px}
