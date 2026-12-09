@@ -7,12 +7,17 @@ import { DiscoverScreen } from './screens/discover/DiscoverScreen';
 import { SetupScreen } from './screens/SetupScreen';
 import { PlanScreen } from './screens/plan/PlanScreen';
 import { PickBar } from './components/PickBar';
+import { GoogleConfirm } from './components/GoogleConfirm';
+import { PrintItinerary } from './components/PrintItinerary';
+import { wirePrint } from './lib/itinerary/print';
 import { PersistNote } from './components/PersistNote';
 import { selectScope } from './state/selectors';
 import { STEPS, useStore, type Step } from './state/store';
 import { syntheticPlaces } from './lib/synthetic';
 import { disablePersistence } from './state/persist';
 import { checkShareHash } from './services/shareIntake';
+
+wirePrint();
 
 const isStep = (v: string): v is Step => STEPS.some((s) => s.key === v);
 
@@ -76,6 +81,8 @@ export function App() {
       {effective === 'setup' && <SetupScreen />}
       {effective === 'discover' && <DiscoverScreen />}
       {effective === 'plan' && <PlanScreen />}
+      <GoogleConfirm />
+      <PrintItinerary />
       {/* last in the DOM: top bar, panel and sheet come before the map in Tab order */}
       <MapView />
     </>

@@ -44,7 +44,7 @@ function Gallery({ data }: { data: SheetData }) {
     if (blocked) return undefined;
     setActive(0);
     setFailed(new Set());
-    void resolvePhotos(data.photo, 800, { all: true, byDetails: data.photoByDetails, saved: data.saved }).then((p) => live && setPhotos(p));
+    void resolvePhotos(data.photo, 800, { all: true, byDetails: data.photoByDetails, saved: data.saved, google: true }).then((p) => live && setPhotos(p));
     return () => {
       live = false;
     };
@@ -59,6 +59,27 @@ function Gallery({ data }: { data: SheetData }) {
     <>
       <div className="ph hero" data-testid="sheet-hero" data-photo={hero ? 'yes' : 'no'}>
         {hero ? <img src={safeHttpUrl(hero.url)} alt="" draggable={false} onError={() => bad(hero.url)} /> : <CategoryIcon category={data.category} size={26} />}
+        {hero?.google && (
+          <span className="credit" data-testid="google-photo-credit">
+            Photo:{' '}
+            {(hero.authors ?? []).slice(0, 2).map((a, i) => {
+              const href = safeHttpUrl(a.uri);
+              return (
+                <span key={i}>
+                  {i > 0 && ', '}
+                  {href ? (
+                    <a href={href} target="_blank" rel="noopener noreferrer">
+                      {a.name || 'author'}
+                    </a>
+                  ) : (
+                    a.name || 'author'
+                  )}
+                </span>
+              );
+            })}{' '}
+            · Google
+          </span>
+        )}
         {safeHttpUrl(hero?.credit) && (
           <a className="credit" href={safeHttpUrl(hero?.credit)} target="_blank" rel="noopener noreferrer">
             Photo: Wikimedia Commons
@@ -114,7 +135,11 @@ function ratingLine(d: SheetData, caps: PlacesCapabilities) {
       {caps.ratings && d.rating !== null ? (
         <>
           <b className="rate">{d.rating.toFixed(1)} ★</b>
-          {d.ratingCount !== null && <> ({d.ratingCount.toLocaleString()} ratings)</>} ·{' '}
+          {d.ratingCount !== null && <> ({d.ratingCount.toLocaleString()} ratings)</>}{' '}
+          <span className="mute" title="Rating, price and hours: Google Maps">
+            · Google
+          </span>{' '}
+          ·{' '}
         </>
       ) : (
         d.popularity !== null &&

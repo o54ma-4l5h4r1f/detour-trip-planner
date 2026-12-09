@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { PlacesProvider } from '@detour/providers';
 import type { Place } from '@detour/shared';
-import { getPlaces } from './places';
+import { getKeyless } from './places';
 import { lookupsAllowed, onLookupsClosed } from './lookupGate';
 import { batchSettled, detailsFinal } from './photoBatch';
 
@@ -16,7 +16,7 @@ let provider: PlacesProvider | null = null;
 
 /** The photo provider: the app's places provider (services/places.ts) unless a test injected another. */
 export function getPlacesProvider(): PlacesProvider {
-  return provider ?? getPlaces();
+  return provider ?? getKeyless();
 }
 
 /** Tests: inject a provider (null = back to the default). Also resets the shared photo cache. */

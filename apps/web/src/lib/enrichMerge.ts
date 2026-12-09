@@ -35,6 +35,10 @@ export interface EnrichBatch {
    */
   details?: Array<{ id: string; d: PlaceDetails | null; final?: boolean }>;
   city?: Array<{ id: string; geo: ReverseGeocode }>;
+  /** Google Places answers for saved places (session-only content; see applyGoogle). */
+  google?: Array<{ id: string; d: PlaceDetails }>;
+  /** Signed out: take every piece of Google content back off the places. */
+  googleClear?: boolean;
   resolved?: Array<{ id: string; d: PlaceDetails | null }>;
 }
 
@@ -97,6 +101,31 @@ export function applyDetails(p: Place, d: PlaceDetails): { place: Place; timingC
     next.category !== p.category || !sameJson(next.hours, p.hours) || next.visitMinutes !== p.visitMinutes;
   const dirty = timingChanged || !sameJson(next.photos, p.photos) || !sameJson(next.photoCredits, p.photoCredits) || next.website !== p.website || next.popularity !== p.popularity || next.countryCode !== p.countryCode;
   return { place: dirty ? next : p, timingChanged };
+}
+
+/**
+ * Lay a confident Google answer over a saved place: rating, rating count, price level and opening hours. The place's
+ * own type, photos and links are not touched. The hours are marked `hoursSource: 'google'` so that they never reach a
+ * file or a link (lib/tripFile strips them). A Google answer with no hours leaves the keyless hours alone.
+ */
+export function applyGoogle(p: Place, d: PlaceDetails): { place: Place; timingChanged: boolean } {
+  const next: Place = { ...p };
+  if (d.rating !== null && Number.isFinite(d.rating)) next.rating = d.rating;
+  if (d.ratingCount !== null && Number.isFinite(d.ratingCount)) next.ratingCount = d.ratingCount;
+  if (d.priceLevel !== null && Number.isFinite(d.priceLevel)) next.priceLevel = d.priceLevel;
+  if (d.hours) {
+    next.hours = d.hours;
+    next.hoursSource = 'google';
+  }
+  const timingChanged = !sameJson(next.hours, p.hours);
+  const dirty = timingChanged || next.rating !== p.rating || next.ratingCount !== p.ratingCount || next.priceLevel !== p.priceLevel;
+  return { place: dirty ? next : p, timingChanged };
+}
+
+/** Everything Google gave a place, removed (sign-out, export). Hours go too when they were Google's. */
+export function stripGoogle(p: Place): Place {
+  const { rating: _r, ratingCount: _c, priceLevel: _p, hoursSource, hours, ...rest } = p;
+  return hoursSource === 'google' ? (rest as Place) : ({ ...rest, ...(hours !== undefined ? { hours } : {}) } as Place);
 }
 
 /** Name-only place + a lookup hit -> a mapped place flagged `coordsSource: 'lookup'`. */
@@ -185,6 +214,28 @@ export function reduceEnrichment(s: EnrichInput, batch: EnrichBatch): EnrichOutp
 
   for (const m of batch.marks ?? []) {
     if (cur(m.id) || unresolved.some((u) => u.id === m.id)) enrich = bump(enrich, m.id, m.track, m.status);
+  }
+  for (const { id, d } of batch.google ?? []) {
+    const p = cur(id);
+    if (!p || (d.matchConfidence ?? 0) < CONFIDENT) continue;
+    const r = applyGoogle(p, d);
+    if (r.place !== p) patched.set(id, r.place);
+    if (r.timingChanged) timing.add(id);
+  }
+  if (batch.googleClear) {
+    for (const p of places) {
+      const c = cur(p.id) as Place;
+      if (c.rating === undefined && c.ratingCount === undefined && c.priceLevel === undefined && c.hoursSource === undefined) continue;
+      patched.set(p.id, stripGoogle(c));
+      if (c.hoursSource === 'google') {
+        timing.add(p.id);
+        // the keyless lookup runs again for the hours Google had replaced
+        if (enrich[p.id]?.details) {
+          const { details: _d, ...restE } = enrich[p.id] as EnrichEntry;
+          enrich = { ...enrich, [p.id]: restE };
+        }
+      }
+    }
   }
   for (const { id, d, final } of batch.details ?? []) {
     const p = cur(id);

@@ -15,11 +15,14 @@
       - connect-src: exactly the API hosts the app calls (see README, "What is sent, and to whom"): Nominatim, the
         Overpass mirrors, Wikipedia (any language), Wikidata, Wikimedia Commons, OSRM/Valhalla routing (FOSSGIS),
         Open-Meteo and Frankfurter. Tile servers are images, not connections.
+      - Optional Google ratings ("Sign in with Google", only when the build has a client id): the Google Identity Services
+        script (script-src, loaded only after a click), its sign-in frame (frame-src), and the Places API (New) plus the
+        token endpoint (connect-src). Without the build variables none of these hosts is ever contacted.
       In `vite dev` the meta tag is removed (the dev server injects an inline React-refresh script); the build keeps it.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.private.coffee https://overpass.kumi.systems https://*.wikipedia.org https://www.wikidata.org https://query.wikidata.org https://commons.wikimedia.org https://routing.openstreetmap.de https://valhalla1.openstreetmap.de https://api.open-meteo.com https://archive-api.open-meteo.com https://api.frankfurter.dev; base-uri 'self'; form-action 'none'; object-src 'none'"
+      content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self'; frame-src https://accounts.google.com; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.private.coffee https://overpass.kumi.systems https://*.wikipedia.org https://www.wikidata.org https://query.wikidata.org https://commons.wikimedia.org https://routing.openstreetmap.de https://valhalla1.openstreetmap.de https://api.open-meteo.com https://archive-api.open-meteo.com https://api.frankfurter.dev https://places.googleapis.com https://accounts.google.com; base-uri 'self'; form-action 'none'; object-src 'none'"
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
   </head>

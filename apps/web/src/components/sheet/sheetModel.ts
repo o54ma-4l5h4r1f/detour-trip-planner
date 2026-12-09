@@ -1,5 +1,6 @@
 import { CATEGORY_LABEL, type Category, type LatLng, type Place, type WeeklyHours } from '@detour/shared';
-import { isIndoor, type PlaceDetails } from '@detour/providers';
+import { isGooglePhotoName, isIndoor, type PlaceDetails } from '@detour/providers';
+import { googleSession } from '../../services/google/session';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { seedOfCandidate, type PhotoSeed } from '../../services/places';
 
@@ -107,8 +108,9 @@ export function sheetFromSaved(p: Place & { coords: LatLng }, cand?: PlaceDetail
       id: p.id,
       name: p.name,
       coords: p.coords,
-      photos: p.photos?.length ? p.photos : cand?.photos,
+      photos: [...(cand?.photos?.filter(isGooglePhotoName) ?? googleSession().extra(p.id)?.photos ?? []), ...(p.photos?.length ? p.photos : (cand?.photos ?? []).filter((x) => !isGooglePhotoName(x)))],
       photoCredits: p.photos?.length ? p.photoCredits : cand?.photoCredits,
+      photoAttributions: cand?.photoAttributions ?? googleSession().extra(p.id)?.attributions,
       wikidata: cand?.wikidata,
       wikipedia: cand?.wikipedia,
       commons: cand?.commons,

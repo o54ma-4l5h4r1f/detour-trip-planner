@@ -1,5 +1,5 @@
 import { CATEGORY_LABEL, fmtTime, haversineM, type LatLng, type Place, type WeeklyHours } from '@detour/shared';
-import { foldText, MATCH_MIN_NAME, nameSimilarity, opensAfter21, significantTokens, type PlaceDetails, type PlacesCapabilities, type SourceStatus } from '@detour/providers';
+import { foldText, isGooglePhotoName, MATCH_MIN_NAME, nameSimilarity, opensAfter21, significantTokens, type PlaceDetails, type PlacesCapabilities, type SourceStatus } from '@detour/providers';
 import { normalize, matchesQuery } from '../../lib/search';
 import { estimateLeg, type LegSource } from './legs';
 import type { DiscoverFilters, SortKey } from './filters';
@@ -204,8 +204,9 @@ export function placeFromCandidate(d: PlaceDetails, stay: StayContext): Place {
     source: 'discover',
     hours: d.hours,
     visitMinutes: d.visitMinutes,
-    photos: [...d.photos],
+    photos: d.photos.filter((x) => !isGooglePhotoName(x)),
   };
+  if (d.source === 'google' && d.hours) place.hoursSource = 'google';
   if (d.address) place.address = d.address;
   if (cc) place.countryCode = cc;
   if (stay.city) place.city = stay.city;

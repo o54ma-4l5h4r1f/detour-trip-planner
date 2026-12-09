@@ -3,6 +3,11 @@ import { encodeShare, MAX_URL_CHARS } from '../lib/shareLink';
 import { downloadTrip, exportTrip, importTrip, tripFileName, TripFileError } from '../lib/tripFile';
 import { getEnricher } from '../services/enrichRuntime';
 import { useStore } from '../state/store';
+import { GoogleSection } from './GoogleSection';
+import { buildIcs, downloadText, icsFileName } from '../lib/itinerary/ics';
+import { itineraryOf } from '../lib/itinerary/select';
+import { itineraryText } from '../lib/itinerary/text';
+import { requestPrint } from '../lib/itinerary/print';
 import { PRIVACY_URL } from './LookupsNotice';
 
 type Item = { key: string; label: string; run: () => void; disabled?: boolean; hint?: string };
@@ -13,6 +18,7 @@ export function TripMenu() {
   const [confirm, setConfirm] = useState(false);
   const [msg, setMsg] = useState('');
   const [manual, setManual] = useState<string | null>(null);
+  const [manualText, setManualText] = useState<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -22,10 +28,13 @@ export function TripMenu() {
   const setLookups = useStore((s) => s.setLookups);
   const hasPlan = useStore((s) => s.assignments.length > 0 && s.stays.length > 0 && s.leftover.length + s.assignments.reduce((n, a) => n + a.placeIds.length, 0) > 0);
 
+  const hasItinerary = useStore((s) => !!s.plan && s.plan.days.some((d) => d.stops.length > 0));
+
   const close = (focus = false): void => {
     setOpen(false);
     setConfirm(false);
     setManual(null);
+    setManualText(null);
     if (focus) btn.current?.focus();
   };
 
@@ -76,6 +85,34 @@ export function TripMenu() {
     }
   };
 
+  const printPlan = (): void => {
+    close(true);
+    void requestPrint();
+    setMsg('Print dialog opened. Choose “Save as PDF” to keep a file.');
+  };
+
+  const addToCalendar = (): void => {
+    const it = itineraryOf(useStore.getState());
+    if (!it) return;
+    downloadText(buildIcs(it), icsFileName(it), 'text/calendar');
+    setMsg(`Calendar file saved: ${it.days.reduce((n, d) => n + d.stops.length, 0)} stops`);
+    close(true);
+  };
+
+  const copyText = async (): Promise<void> => {
+    const it = itineraryOf(useStore.getState());
+    if (!it) return;
+    const text = itineraryText(it);
+    try {
+      await navigator.clipboard.writeText(text);
+      setMsg('Itinerary copied as text');
+      setManualText(null);
+    } catch {
+      setMsg('Copy the text below');
+      setManualText(text);
+    }
+  };
+
   const openFile = async (f: File | undefined): Promise<void> => {
     if (!f) return;
     try {
@@ -92,6 +129,9 @@ export function TripMenu() {
     { key: 'save', label: 'Save trip to file', run: saveFile },
     { key: 'share', label: 'Copy share link', run: () => void copyLink(), disabled: !hasPlan, hint: 'Make a plan first' },
     { key: 'open', label: 'Open trip file…', run: () => file.current?.click() },
+    { key: 'print', label: 'Print / save as PDF', run: printPlan, disabled: !hasItinerary, hint: 'Make a plan first' },
+    { key: 'ics', label: 'Add to calendar (.ics)', run: addToCalendar, disabled: !hasItinerary, hint: 'Make a plan first' },
+    { key: 'text', label: 'Copy itinerary as text', run: () => void copyText(), disabled: !hasItinerary, hint: 'Make a plan first' },
     { key: 'over', label: 'Start over', run: () => setConfirm(true) },
   ];
 
@@ -228,6 +268,10 @@ export function TripMenu() {
                   </a>
                 </p>
               </div>
+              <GoogleSection onSay={setMsg} />
+              {manualText !== null && (
+                <textarea className="tlink ttext" readOnly rows={5} value={manualText} aria-label="Itinerary as text" onFocus={(e) => e.currentTarget.select()} />
+              )}
               {manual !== null && (
                 <input ref={field} className="tlink" readOnly value={manual} aria-label="Share link" onFocus={(e) => e.currentTarget.select()} />
               )}

@@ -7,3 +7,4 @@ fixtures/Saved Places.json
 test-results
 playwright-report
 e2e/screenshots
+dist-*

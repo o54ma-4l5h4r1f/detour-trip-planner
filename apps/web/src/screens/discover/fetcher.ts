@@ -173,6 +173,18 @@ export class CandidateFetcher {
     this.request(center, km);
   }
 
+  /** The provider changed under the cached lists (Google sign-in / sign-out): forget them and start over. */
+  reset(): void {
+    this.token++;
+    this.abort?.abort();
+    this.abort = null;
+    clearTimeout(this.timer);
+    this.mem.clear();
+    this.parts.clear();
+    this.memSources.clear();
+    this.set({ ...idle });
+  }
+
   dispose(): void {
     this.token++;
     this.abort?.abort();

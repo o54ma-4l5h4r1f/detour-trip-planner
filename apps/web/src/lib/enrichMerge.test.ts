@@ -203,3 +203,61 @@ describe('streamed (provisional) details', () => {
     expect(r).toMatchObject({ category: 'viewpoint', categorySource: 'manual', photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/B.jpg'], photoCredits: ['https://commons.wikimedia.org/wiki/File:B.jpg'] });
   });
 });
+
+import { applyGoogle, stripGoogle } from './enrichMerge';
+import { exportTrip } from './tripFile';
+
+describe('Google content on saved places', () => {
+  const place = (over: Partial<Place> = {}): Place => ({
+    id: 'g1', name: 'Test Cafe', coords: { lat: 41, lng: 29 }, coordsSource: 'export', mapsUrl: 'https://www.google.com/maps?cid=1', category: 'cafe',
+    categorySource: 'guess', mustSee: false, source: 'import', ...over,
+  });
+  const week = [0, 1, 2, 3, 4, 5, 6].map(() => [{ open: 540, close: 1020 }]) as never;
+  const gd = (over: Partial<PlaceDetails> = {}): PlaceDetails =>
+    ({ placeId: 'ChIJ1', name: 'Test Cafe', address: '', coords: { lat: 41, lng: 29 }, category: 'cafe', providerTypes: [], rating: 4.6, ratingCount: 2310, priceLevel: 2, hours: week, visitMinutes: 40, photos: ['places/ChIJ1/photos/A'], indoor: true, mapsUrl: '', resolved: true, source: 'google', matchConfidence: 0.9, ...over }) as PlaceDetails;
+
+  it('applyGoogle lays rating, price and hours over the place and marks the hours', () => {
+    const r = applyGoogle(place(), gd());
+    expect(r.place).toMatchObject({ rating: 4.6, ratingCount: 2310, priceLevel: 2, hoursSource: 'google', category: 'cafe' });
+    expect(r.place.photos).toBeUndefined();
+    expect(r.timingChanged).toBe(true);
+  });
+  it('keeps keyless hours when Google has none, and reports no timing change for rating-only news', () => {
+    const own = place({ hours: week });
+    const r = applyGoogle(own, gd({ hours: null }));
+    expect(r.place.hours).toBe(own.hours);
+    expect(r.place.hoursSource).toBeUndefined();
+    expect(r.timingChanged).toBe(false);
+  });
+  it('a low-confidence match changes nothing through reduceEnrichment', () => {
+    const s = { places: [place()], unresolved: [], enrich: {}, countries: {}, cities: {} };
+    const out = reduceEnrichment(s, { google: [{ id: 'g1', d: gd({ matchConfidence: 0.4 }) }] });
+    expect(out.places[0]).toBe(s.places[0]);
+  });
+  it('stripGoogle and exportTrip drop rating, price and Google hours; the place itself stays', () => {
+    const g = applyGoogle(place(), gd()).place;
+    const s = stripGoogle(g);
+    expect(s).toMatchObject({ id: 'g1', name: 'Test Cafe' });
+    expect(s).not.toHaveProperty('rating');
+    expect(s).not.toHaveProperty('priceLevel');
+    expect(s).not.toHaveProperty('hours');
+    const kept = stripGoogle(place({ hours: week, rating: 4 }));
+    expect(kept.hours).toBe(week); // keyless hours are not Google's
+    const file = exportTrip({
+      places: [g], unresolved: [], countries: {}, cities: {}, cats: {}, stays: [], settings: { days: 1, startDate: '2030-01-01' } as never,
+      assignments: [], leftover: [], dwellOverrides: {}, enrich: { g1: { details: 'done', city: 'done' } }, stayCandidates: [], manualEdits: false, importStats: null,
+    });
+    const json = JSON.stringify(file);
+    expect(json).not.toMatch(/rating|priceLevel|hoursSource|"hours"/);
+    expect(file.places[0]?.name).toBe('Test Cafe');
+    expect(file.enrich.g1).toEqual({ city: 'done' }); // keyless lookup runs again for the hours
+  });
+  it('googleClear (sign-out) removes everything and re-opens the keyless lookup', () => {
+    const g = applyGoogle(place(), gd()).place;
+    const out = reduceEnrichment({ places: [g], unresolved: [], enrich: { g1: { details: 'done' } }, countries: {}, cities: {} }, { googleClear: true });
+    expect(out.places[0]).not.toHaveProperty('rating');
+    expect(out.places[0]).not.toHaveProperty('hours');
+    expect(out.enrich.g1).toEqual({});
+    expect(out.timingChanged).toEqual(['g1']);
+  });
+});

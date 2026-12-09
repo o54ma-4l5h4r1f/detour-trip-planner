@@ -17,7 +17,7 @@ import {
 } from '@detour/shared';
 import type { PersistedState, TripSnapshot } from '../state/store';
 import type { ImportStats } from './importer';
-import { safeHttpUrl, safePhoto, type EnrichEntry, type EnrichMap } from './enrichMerge';
+import { safeHttpUrl, safePhoto, stripGoogle, type EnrichEntry, type EnrichMap } from './enrichMerge';
 
 export const TRIP_VERSION = 1;
 export const MAX_FILE_BYTES = 30_000_000;
@@ -90,17 +90,19 @@ export function exportTrip(s: ExportInput, now: Date = new Date()): TripFile {
   const overrides: Record<string, Category> = {};
   for (const p of all) if (p.categorySource === 'manual') overrides[p.id] = p.category;
   const enrich: EnrichMap = {};
+  // Google content (rating, price, hours that came from Google) is session-only: never written to a file, a link or storage
+  const fromGoogle = new Set(all.filter((p) => p.hoursSource === 'google').map((p) => p.id));
   for (const [id, e] of Object.entries(s.enrich)) {
     const clean: EnrichEntry = {};
-    for (const k of ['details', 'city', 'resolved'] as const) if (e[k] && e[k] !== 'pending') clean[k] = e[k];
+    for (const k of ['details', 'city', 'resolved'] as const) if (e[k] && e[k] !== 'pending' && !(k === 'details' && fromGoogle.has(id))) clean[k] = e[k];
     if (Object.keys(clean).length > 0) enrich[id] = clean;
   }
   return {
     version: TRIP_VERSION,
     app: 'detour',
     exportedAt: now.toISOString(),
-    places: s.places.map(dropMustSee),
-    unresolved: s.unresolved.map(dropMustSee),
+    places: s.places.map((p) => dropMustSee(stripGoogle(p))),
+    unresolved: s.unresolved.map((p) => dropMustSee(stripGoogle(p))),
     selection: { countries: s.countries, cities: s.cities, cats: s.cats },
     stays: s.stays,
     settings: s.settings,

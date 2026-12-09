@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { RatingTag } from './RatingTag';
 import { CATEGORY_LABEL, type Place } from '@detour/shared';
 import { useStore } from '../state/store';
 import { anyCountry, filterPlaces } from '../state/selectors';
@@ -35,6 +36,7 @@ function Row({ p }: { p: Place }) {
         <div className="pn" dir="auto">{p.name}</div>
         <div className="ps" dir="auto">
           {CATEGORY_LABEL[p.category]} · {p.city ?? '—'} · {regionName(p.countryCode ?? '')}
+          <RatingTag place={p} />
           {p.coordsSource === 'lookup' && (
             <>
               {' '}

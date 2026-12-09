@@ -112,6 +112,8 @@ export interface Place {
   source: 'import' | 'discover';
   /** undefined = not fetched yet; null = provider has no hours. */
   hours?: WeeklyHours | null;
+  /** `google` when `hours` came from Google Places (session-only: never written to files, links or storage). */
+  hoursSource?: 'google';
   /** Typical visit length in minutes from the provider, if known. */
   visitMinutes?: number;
   rating?: number;

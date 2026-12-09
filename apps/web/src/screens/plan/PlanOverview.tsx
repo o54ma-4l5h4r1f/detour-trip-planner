@@ -3,6 +3,8 @@ import type { Place } from '@detour/shared';
 import { dayColour, dayInk } from '../../lib/constants';
 import { useStore } from '../../state/store';
 import { selectDayViews } from '../../state/tripSelectors';
+import { DayMapsLinks } from '../../components/DayMapsLinks';
+import { PrintButton } from '../../components/PrintButton';
 import { PlanTabs } from './PlanTabs';
 import { StopRow } from './StopRow';
 import { refocus, usePlan, useRoving } from './PlanContext';
@@ -54,6 +56,7 @@ function Footer() {
       <button type="button" className="btn ghost" onClick={() => setStep('setup')}>
         ← Adjust setup
       </button>
+
       <button
         type="button"
         className="btn"
@@ -114,6 +117,9 @@ export function PlanOverview() {
             <i style={{ width: `${stats.fill}%` }} />
           </div>
         )}
+        <div className="dmaps">
+          <PrintButton />
+        </div>
         <PlanTabs days={days} />
       </div>
       <div className="pbody" ref={rove.ref} onKeyDown={rove.onKeyDown} onFocus={rove.onFocus}>
@@ -171,6 +177,9 @@ export function PlanOverview() {
                   <span>{o.free ? 'day' : 'out → back'}</span>
                 </span>
               </button>
+              <div className="dmaps">
+                <DayMapsLinks day={d} />
+              </div>
               <div className="sl" role="list" aria-label={`Day ${d + 1} stops`}>
                 {ids.map((id, i) => {
                   const p = byId.get(id);

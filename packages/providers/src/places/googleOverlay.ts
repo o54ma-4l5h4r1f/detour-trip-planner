@@ -109,6 +109,11 @@ export class GoogleRatingsOverlay implements PlacesProvider {
     return this.googleActive ? GOOGLE_CAPABILITIES : OSM_CAPABILITIES;
   }
 
+  /** Retry means retry: forwarded to the keyless composite. */
+  forgetOverpassFailure(): void {
+    this.base.forgetOverpassFailure();
+  }
+
   private active(): GooglePlacesProvider | null {
     return this.googleActive ? this.google : null;
   }

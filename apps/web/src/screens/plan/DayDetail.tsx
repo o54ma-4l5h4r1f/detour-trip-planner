@@ -1,11 +1,15 @@
 import { CATEGORY_LABEL, type Day, type Place } from '@detour/shared';
+import { RatingTag } from '../../components/RatingTag';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { fmtDur, formatMoney, type DayView, type LegItem, type StopItem, type TimelineItem } from '../../engine';
 import { dayColour, inkOn } from '../../lib/constants';
+import { safeHttpUrl } from '../../lib/safeUrl';
 import { regionName } from '../../lib/regions';
 import { useStore } from '../../state/store';
 import { stayCity } from '../../state/tripSlice';
 import { selectDayViews } from '../../state/tripSelectors';
+import { DayMapsLinks } from '../../components/DayMapsLinks';
+import { useItineraryDay } from '../../lib/itinerary/select';
 import { PlanTabs } from './PlanTabs';
 import { usePlan, useRoving } from './PlanContext';
 import { dayFootnote, dayStats, hoursLabel, visitStart } from './model';
@@ -14,7 +18,8 @@ import { MoveSelect, TravelBanner, Wx } from './shared';
 
 const STAY_NODE = { width: 26, height: 26, fontSize: 16, borderRadius: 8, border: 0 } as const;
 
-function Leg({ it, currency }: { it: LegItem; currency: string }) {
+function Leg({ it, currency, nav }: { it: LegItem; currency: string; nav: string | null }) {
+  const href = safeHttpUrl(nav);
   return (
     <div className={`tl leg ${it.mode}`}>
       <div className="t" />
@@ -29,6 +34,20 @@ function Leg({ it, currency }: { it: LegItem; currency: string }) {
         ) : it.cross === 'city' ? (
           <span className="tag">→ {it.toCity}</span>
         ) : null}
+        {href && (
+          <a
+            className="navi"
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`Navigate to ${it.toName || 'the stay'} in Google Maps`}
+            aria-label={`Navigate: ${it.mode === 'walk' ? 'walk' : 'drive'} to ${it.toName || 'the stay'} in Google Maps (opens in a new tab)`}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 11l18-8-8 18-2-8-8-2z" />
+            </svg>
+          </a>
+        )}
       </div>
     </div>
   );
@@ -121,7 +140,10 @@ function Stop({
           </button>
         </div>
         <div className="ps" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span>{place ? CATEGORY_LABEL[place.category] : ''}</span>
+          <span>
+            {place ? CATEGORY_LABEL[place.category] : ''}
+            {place && <RatingTag place={place} />}
+          </span>
           <span className="mini">
             Stay
             <button type="button" aria-label={`Shorten the stay at ${it.name} by 15 minutes`} disabled={it.dwellMin <= 15} onClick={() => setDwell(id, it.dwellMin - 15)}>
@@ -163,7 +185,7 @@ function Stop({
 function row(
   it: TimelineItem,
   i: number,
-  ctx: { v: DayView; day: Day; stayCityOf(stayId: string): string; places: Map<string, Place>; days: number; col: string; currency: string },
+  ctx: { v: DayView; day: Day; nav(it: LegItem): string | null; stayCityOf(stayId: string): string; places: Map<string, Place>; days: number; col: string; currency: string },
 ) {
   const { v, day, stayCityOf, places, col, currency } = ctx;
   switch (it.kind) {
@@ -185,7 +207,7 @@ function row(
         </div>
       );
     case 'leg':
-      return <Leg key={`l${i}`} it={it} currency={currency} />;
+      return <Leg key={`l${i}`} it={it} currency={currency} nav={ctx.nav(it)} />;
     case 'meal':
       return (
         <div className="tl gap" key={`m${i}`}>
@@ -250,6 +272,7 @@ export function DayDetail({ d }: { d: number }) {
   const wx = useTripWeather();
   const { dnd } = usePlan();
   const rove = useRoving<HTMLDivElement>();
+  const itDay = useItineraryDay(d);
   const v = views[d];
   const day = plan?.days[d];
   if (!plan || !v || !day) return null;
@@ -295,6 +318,9 @@ export function DayDetail({ d }: { d: number }) {
             {stats.byCar}
           </div>
         </div>
+        <div className="dmaps">
+          <DayMapsLinks day={d} />
+        </div>
         <PlanTabs days={plan.days.length} />
       </div>
       <div className="pbody" style={{ ['--dc' as string]: col, paddingTop: 16 }} ref={rove.ref} onKeyDown={rove.onKeyDown} onFocus={rove.onFocus}>
@@ -305,7 +331,11 @@ export function DayDetail({ d }: { d: number }) {
           </p>
         ) : (
           v.items.map((it, i) =>
-            row(it, i, { v, day, stayCityOf, places: byId, days: plan.days.length, col, currency: settings.currency }),
+            row(it, i, {
+              v,
+              day,
+              nav: (l) => (l.back ? (itDay?.rows.find((r) => r.kind === 'leg' && r.back) as { navigateUrl: string | null } | undefined)?.navigateUrl : itDay?.stops.find((x) => x.placeId === l.toId)?.navigateUrl) ?? null,
+              stayCityOf, places: byId, days: plan.days.length, col, currency: settings.currency }),
           )
         )}
         <div className="mute" style={{ fontSize: 12, marginTop: 6 }}>

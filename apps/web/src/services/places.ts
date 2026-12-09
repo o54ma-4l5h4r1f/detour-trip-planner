@@ -1,6 +1,7 @@
-import { CompositePlacesProvider, type PlaceDetails, type PlacesProvider } from '@detour/providers';
+import { CompositePlacesProvider, isGooglePhotoName, type PlaceDetails, type PlacesProvider } from '@detour/providers';
 import { SessionCache } from '../engine/sessionCache';
 import { lookupsAllowed } from './lookupGate';
+import { googleSession, useGoogle } from './google/session';
 
 let provider: PlacesProvider | null = null;
 
@@ -19,10 +20,24 @@ const nominatimMax = (): number | undefined => {
  * every source has its own timeout; results are cached in sessionStorage.
  * The mock provider is for tests only (setPlaces) and is never created here.
  */
-export function getPlaces(): PlacesProvider {
+export function getKeyless(): PlacesProvider {
   // own prefix and cap: big nearby responses must not evict the travel-time cache of the engine
   const max = nominatimMax();
   return (provider ??= new CompositePlacesProvider({ cache: new SessionCache({ name: 'osm', maxBytes: 3_000_000 }), ...(max ? { nominatimMaxRequests: max } : {}) }));
+}
+
+/**
+ * What Discover (and the sheet) ask: the keyless composite, with Google's ratings laid over it once the owner has signed
+ * in and confirmed the first lookups (services/google). Without the Google build variables this IS the composite.
+ */
+export function getPlaces(): PlacesProvider {
+  return googleSession().searchProvider(getKeyless());
+}
+
+/** Capabilities of the places provider, following sign-in (ratings and price appear only with Google). */
+export function usePlacesCaps(): PlacesProvider['capabilities'] {
+  useGoogle();
+  return getPlaces().capabilities;
 }
 
 /** Tests: inject a provider (null = back to the default). */
@@ -38,6 +53,9 @@ export interface PhotoInfo {
   url: string;
   /** Attribution page (Commons file page). */
   credit?: string;
+  /** Google photos: the authors, which must be shown with the image. */
+  authors?: { name: string; uri?: string }[];
+  google?: true;
 }
 
 /** Commons file page of a `Special:FilePath/<file>` URL or an upload.wikimedia.org URL. */
@@ -55,6 +73,8 @@ export interface PhotoSeed {
   coords: { lat: number; lng: number } | null;
   photos?: readonly string[] | undefined;
   photoCredits?: readonly string[] | undefined;
+  /** Google photo authors (parallel to `photos` entries that are Google photo names). */
+  photoAttributions?: readonly (readonly { name: string; uri?: string }[])[] | undefined;
   wikidata?: string | undefined;
   wikipedia?: string | undefined;
   commons?: string | undefined;
@@ -88,6 +108,7 @@ export const seedOfCandidate = (d: PlaceDetails): PhotoSeed => ({
   coords: d.coords,
   photos: d.photos,
   photoCredits: d.photoCredits,
+  photoAttributions: d.photoAttributions,
   wikidata: d.wikidata,
   wikipedia: d.wikipedia,
   commons: d.commons,
@@ -98,14 +119,14 @@ export const seedOfCandidate = (d: PlaceDetails): PhotoSeed => ({
  * the provider's lazy Wikimedia lookup. `byDetails` asks the provider for the place by name and coordinates
  * (saved places do not carry wikidata ids). Never rejects; never invents an image.
  */
-export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: boolean; byDetails?: boolean; saved?: boolean } = {}): Promise<PhotoInfo[]> {
+export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: boolean; byDetails?: boolean; saved?: boolean; google?: boolean } = {}): Promise<PhotoInfo[]> {
   // a SAVED place's photos are a lookup about it: only through the gate (Discover candidates are not)
   if (opts.saved && !lookupsAllowed()) return Promise.resolve([]);
-  const key = `${seed.id}|${width}|${opts.all ? 'all' : 'one'}|${opts.byDetails ? 'd' : ''}`;
+  const key = `${googleSession().getSnapshot().epoch}|${seed.id}|${width}|${opts.all ? 'all' : 'one'}|${opts.google ? 'g' : ''}|${opts.byDetails ? 'd' : ''}`;
   const hit = photoCache.get(key);
   if (hit) return hit;
   const run = async (): Promise<PhotoInfo[]> => {
-    const prov = getPlaces();
+    const prov = getKeyless();
     const refs: string[] = [...(seed.photos ?? [])];
     const credits: Array<string | undefined> = [...(seed.photoCredits ?? [])];
     const add = (rs: readonly string[], cs: readonly string[] = []): void => {
@@ -133,7 +154,20 @@ export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: bool
     } catch {
       /* no photos is a fine answer */
     }
-    return refs.flatMap((r, i): PhotoInfo[] => {
+    // Google photo names resolve through the signed-in provider (one billed request each: at most 3 per place)
+    const gPhotos: PhotoInfo[] = [];
+    const names = opts.google ? refs.filter(isGooglePhotoName).slice(0, 3) : []; // list thumbnails never cost a Google request
+    const resolver = getPlaces();
+    for (const n of names) {
+      try {
+        const r = await resolver.resolvePhoto?.(n, width);
+        if (r?.url) gPhotos.push({ url: r.url, google: true, authors: r.credits.length ? r.credits : (seed.photoAttributions?.[seed.photos?.indexOf(n) ?? -1] ?? []).map((a) => ({ ...a })) });
+      } catch {
+        /* no photo is a fine answer */
+      }
+    }
+    const direct = refs.flatMap((r, i): PhotoInfo[] => {
+      if (isGooglePhotoName(r)) return [];
       let url: string | null = null;
       try {
         url = prov.photoUrl?.(r, width) ?? prov.photoDataUrl?.(r, width) ?? null;
@@ -144,6 +178,7 @@ export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: bool
       const credit = credits[i] ?? creditFromUrl(r);
       return [{ url, ...(credit ? { credit } : {}) }];
     });
+    return [...gPhotos, ...direct];
   };
   const p = slot(run);
   photoCache.set(key, p);

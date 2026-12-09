@@ -26,6 +26,41 @@ Every host also sees your IP address. Overpass mirrors: Detour used to list `map
 
 - **Turning lookups off.** Trip menu → **Look up place details online** (a switch; on by default, but nothing is looked up until you answer the one-time notice in the Explore panel with **OK**; **Turn off** there disables lookups). Open the app with `?enrich=off` to force it off for the session. Until you answer the notice, and when off, no request to Nominatim, Overpass, Wikidata, Wikipedia or Commons is made for your saved places, and saved places show no photos. Discover is an explicit action that searches around your stay, so it still contacts those services (and says so in its panel). Routes, weather, exchange rates and map tiles have no switch: they only receive coordinates, dates or a currency as listed above.
 
+## Google ratings (optional)
+
+Off by default and invisible: no Google script is loaded and no Google host is contacted unless the site is built with **both** `VITE_GOOGLE_CLIENT_ID` and `VITE_GOOGLE_PROJECT_ID` (public identifiers, not secrets; no API key is ever published).
+
+When configured, the Trip menu shows **Google ratings → Sign in with Google**. The owner signs in with their Google account in the browser (Google Identity Services, token model); the app then calls the Places API (New) directly from the browser with that short-lived access token, **billed to the owner's own Google Cloud project**, to show star ratings, rating counts, price level, opening hours and photos in Discover and for saved places. The token is kept in memory only: a reload means signing in again, and Sign out revokes it. Rating, price, Google hours and photos are session content: they are never written to a trip file, a share link or storage, and they are removed on sign-out. The first Google lookup of a kind asks for confirmation ("Look up N places on Google? About N requests."), and a session never sends more than 300 requests. Hosts added to the Content-Security-Policy for this: `accounts.google.com` (script, frame, connect) and `places.googleapis.com` (connect).
+
+### Setup (once)
+
+1. Create a Google Cloud project and note its **project id**.
+2. Enable **billing** for it and add a **budget alert** (Billing, Budgets and alerts). Ratings, prices and hours are Enterprise-tier Places fields, so every lookup is billed.
+3. Enable **Places API (New)** (APIs and services, Library).
+4. **OAuth consent screen**: user type External, publishing status Testing, add yourself as a **test user**. Add the scope `https://www.googleapis.com/auth/cloud-platform`.
+5. **Credentials, Create OAuth client ID, Web application**. Authorised JavaScript origins: `https://o54ma-4l5h4r1f.github.io` and `http://localhost:5173`.
+6. Set the two repository variables (Settings, Secrets and variables, Actions, Variables, or with the GitHub CLI) and re-run the deploy:
+
+```sh
+gh variable set GOOGLE_CLIENT_ID --body "<id>.apps.googleusercontent.com"
+gh variable set GOOGLE_PROJECT_ID --body "<your-project-id>"
+```
+
+For local use put `VITE_GOOGLE_CLIENT_ID=...` and `VITE_GOOGLE_PROJECT_ID=...` in `apps/web/.env.local`.
+
+Problems are explained in the menu: not a test user, API not enabled, billing not enabled, budget reached, or the 300-request session cap.
+
+## Take the plan with you
+
+Nothing is uploaded; every output is built in your browser from the plan on screen.
+
+- **Open day in Google Maps**: each day (Plan overview, day detail, board column) has a directions link built from coordinates (start stay, stops as waypoints, end stay; walking when every leg is walked). Google's URL form accepts 9 waypoints, so longer days become "Part 1 / Part 2" links that share their split point. Each leg in the day timeline has a Navigate icon.
+- **Print / save as PDF** (Trip menu, or Plan overview): a compact black-on-white itinerary with no map; use the browser's "Save as PDF".
+- **Add to calendar (.ics)**: one event per stop (floating local times on the trip dates) and an all-day event per day.
+- **Copy itinerary as text**: plain text for a chat message.
+
+Google ratings, prices and Google-sourced opening hours are session content and are left out of all of these, and out of trip files and share links.
+
 ## What is real and what is approximate
 
 - **Taxi and transport costs are rough estimates** from a per-country tariff table and straight-line or routed distances. Treat them as an order of magnitude.

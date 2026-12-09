@@ -4,7 +4,7 @@ import { SessionCache } from '../engine/sessionCache';
 import { forcedOff } from '../state/lookupFlags';
 import { useStore, type State } from '../state/store';
 import { Enricher, type EnrichProvider } from './enrich';
-import { getPlaces } from './places';
+import { getKeyless } from './places';
 import { lookupsAllowed, resolveAllowed } from './lookupGate';
 
 /**
@@ -22,8 +22,8 @@ export const lookupsActive = (s: Pick<State, 'lookups'>): boolean => lookupsAllo
  */
 const provider: EnrichProvider = {
   detailsBatch: (refs, opts) => {
-    const p = getPlaces() as Partial<CompositePlacesProvider>;
-    if (typeof p.detailsBatch !== 'function') return Promise.all(refs.map((r) => getPlaces().details(r).catch(() => null)));
+    const p = getKeyless() as Partial<CompositePlacesProvider>;
+    if (typeof p.detailsBatch !== 'function') return Promise.all(refs.map((r) => getKeyless().details(r).catch(() => null)));
     const { signal, photos, onPlace, width } = opts;
     return p.detailsBatch(refs, {
       ...(signal ? { signal } : {}),

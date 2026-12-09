@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DayMapsLinks } from '../../components/DayMapsLinks';
+import { RatingTag } from '../../components/RatingTag';
 import { CATEGORIES, CATEGORY_LABEL, type Category } from '@detour/shared';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { usePlaceDnd, type DropTarget, type PlaceDnd } from '../../components/dnd/usePlaceDnd';
@@ -89,6 +91,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
             ) : (
               card.meta
             )}
+            <RatingTag place={card.place} />
           </div>
           {card.warnings.map((w) => (
             <span key={w} className="tag w">
@@ -183,6 +186,9 @@ function Column({ col, days, dnd, onNudge, onMove, onTidy, onLock }: Omit<CardPr
           <span className="sr-only"> day {d + 1}</span>
         </button>
         <div className="cst">{col.stats}</div>
+        <div className="dmaps">
+          <DayMapsLinks day={d} />
+        </div>
       </div>
       <div {...dnd.dropProps({ day: d }, 'colb')} data-testid="board-colb">
         <div className="bend">Leave {col.startName}</div>

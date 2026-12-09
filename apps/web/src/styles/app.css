@@ -206,3 +206,55 @@ input[type=text]:focus-visible,input[type=date]:focus-visible,input[type=time]:f
 @media (prefers-reduced-motion:reduce){.hbd img{animation:none}}
 body[data-theme=dark] .hbd img{filter:blur(14px) brightness(.6)}
 body[data-theme=dark] .hbd::after{background:color-mix(in srgb,var(--solid) 66%,transparent)}
+/* Google ratings (optional) */
+.tmenu .tgoogle p{margin:4px 0 6px;font-size:12px}
+.tmenu .tgoogle .impacts{padding:4px 0 2px;flex-wrap:wrap;gap:8px}
+.tmenu .tgoogle .btn{padding:7px 12px;font-size:12.5px}
+.tmenu .tgoogle .gerr{color:var(--warn)}
+.gconfirm{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:1300;width:min(340px,calc(100vw - 32px));padding:14px 16px}
+.gconfirm p{margin:0 0 4px;font-size:13px}
+.gconfirm .gask{display:flex;gap:8px;align-items:center;font-size:12.5px;margin:8px 0 2px;color:var(--mute)}
+.gconfirm .impacts{padding:8px 0 0}
+.gconfirm .btn{padding:9px 14px;font-size:13px}
+/* Take the plan with you: Maps links, leg navigation */
+.dmaps{display:flex;gap:12px;flex-wrap:wrap;padding:6px 14px 0;font-size:12.5px}
+.colh .dmaps{flex-basis:100%;padding:0}
+.phead .dmaps{padding:8px 0 0}
+.mapsl{display:inline-flex;gap:12px;flex-wrap:wrap}
+.mapsl a{font-weight:600}
+.tl.leg .navi{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);color:var(--mute);margin-left:6px;vertical-align:middle}
+.tl.leg .navi:hover,.tl.leg .navi:focus-visible{color:var(--ink);border-color:var(--ink)}
+/* print layout: shown only when printing; black on white whatever the theme */
+@media screen{.printdoc{display:none}}
+@page{margin:14mm 13mm}
+@media print{
+  html,body{background:#fff!important;color:#000!important}
+  #root>*:not(.printdoc){display:none!important}
+  .printdoc{display:block;color:#000;background:#fff;font:10pt/1.4 'Schibsted Grotesk',sans-serif}
+  .printdoc a{color:#000;text-decoration:none}
+  .printdoc .serif,.printdoc h1,.printdoc h2{font-family:'Instrument Serif',Georgia,serif;font-weight:400;color:#000}
+  .pd-head{border-bottom:1.5pt solid #000;padding-bottom:6pt;margin-bottom:10pt}
+  .pd-head h1{font-size:28pt;line-height:1.05;margin:0}
+  .pd-dates{margin:3pt 0 0;font-size:10.5pt}
+  .pd-day{break-inside:avoid;margin:0 0 14pt}
+  .pd-day h2{font-size:17pt;line-height:1.1;margin:0 0 2pt;break-after:avoid;border-bottom:.5pt solid #000;padding-bottom:2pt}
+  .pd-day h2 span{font-size:12pt}
+  .pd-meta{margin:2pt 0 6pt;font-size:9pt}
+  .pd-tl{list-style:none;margin:0;padding:0}
+  .pd-row,.pd-leg{display:grid;grid-template-columns:44pt 1fr;gap:0 8pt;break-inside:avoid}
+  .pd-row{padding:2pt 0}
+  .pd-t{font:600 9pt 'JetBrains Mono',monospace;text-align:right;padding-top:1pt}
+  .pd-leg{font-size:8.5pt;padding:0 0 0 0;border-left:0}
+  .pd-leg .pd-c{border-left:.75pt dashed #000;padding:1pt 0 1pt 8pt;margin-left:-4pt}
+  .pd-sub{font-size:9pt}
+  .pd-adr,.pd-warn{display:block;font-size:8.5pt}
+  .pd-warn{font-weight:600}
+  .pd-meal .pd-c{font-style:italic}
+  .pd-stay b{font-weight:700}
+  .pd-map{margin:6pt 0 0;font-size:9pt}
+  .pd-url{font:8pt 'JetBrains Mono',monospace;color:#000}
+  .pd-left{break-inside:avoid;margin-top:8pt}
+  .pd-left h2{font-size:15pt;margin:0 0 2pt}
+  .pd-foot{margin-top:14pt;padding-top:5pt;border-top:.5pt solid #000;font-size:7.5pt}
+}
+.tmenu .ttext{height:auto;resize:vertical;font:11.5px/1.35 'JetBrains Mono',monospace}

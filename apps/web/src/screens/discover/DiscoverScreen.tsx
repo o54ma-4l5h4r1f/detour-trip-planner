@@ -7,7 +7,7 @@ import { safeHttpUrl } from '../../lib/safeUrl';
 import { DiscoverLayer } from '../../map/discoverLayer';
 import { onMap } from '../../map/mapRegistry';
 import { lookupsAllowedFor } from '../../services/lookupGate';
-import { getPlaces, resolvePhotos, seedOfCandidate } from '../../services/places';
+import { getPlaces, resolvePhotos, seedOfCandidate, usePlacesCaps } from '../../services/places';
 import { selectScope } from '../../state/selectors';
 import { useStore } from '../../state/store';
 import { stayCity } from '../../state/tripSlice';
@@ -15,6 +15,8 @@ import { planDayOf } from '../../state/tripSelectors';
 import { engineLeg } from './engineLeg';
 import { fitsYourTrip } from './fits';
 import { DEFAULT_FILTERS, DIST_MAX, DIST_MIN, DISCOVER_TYPES } from './filters';
+import { googleSession, useGoogle } from '../../services/google/session';
+import { NEARBY_GROUPS } from '@detour/providers';
 import { appFetcher, useElapsed, useSeen } from './hooks';
 import { legInfo, legText } from './legs';
 import {
@@ -75,7 +77,8 @@ const Skeleton = () => (
 );
 
 export function DiscoverScreen() {
-  const caps = getPlaces().capabilities;
+  const caps = usePlacesCaps();
+  const g = useGoogle();
   const f = useStore((s) => s.discover);
   const setDiscover = useStore((s) => s.setDiscover);
   const places = useStore((s) => s.places);
@@ -101,9 +104,23 @@ export function DiscoverScreen() {
   const fetcher = appFetcher();
   const snap = useSyncExternalStore(fetcher.subscribe, fetcher.getSnapshot);
   const bucket = radiusBucket(f.dist);
+  const seenEpoch = useRef(g.epoch);
   useEffect(() => {
-    if (center) fetcher.request(center, bucket);
-  }, [center?.lat, center?.lng, bucket]);
+    if (!center) return undefined;
+    let live = true;
+    if (seenEpoch.current !== g.epoch) {
+      seenEpoch.current = g.epoch;
+      fetcher.reset(); // Google came or went: the cached lists are from the other provider
+    }
+    void (async () => {
+      // the first Google search of the session is confirmed once ("Not now" = the usual public sources only)
+      if (g.signedIn && !g.consent.search) await googleSession().ask('search', NEARBY_GROUPS.length);
+      if (live) fetcher.request(center, bucket);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [center?.lat, center?.lng, bucket, g.epoch, g.signedIn]);
   const elapsed = useElapsed(snap.status === 'loading' ? snap.startedAt : null);
   // leaving Discover stops the sources that are still answering (what they already returned stays cached)
   useEffect(() => () => fetcher.cancel(), [fetcher]);
@@ -540,7 +557,15 @@ export function DiscoverScreen() {
               )}
             </div>
             <div className="note">
-              <b>Places from Wikipedia, Wikidata and OpenStreetMap.</b> Photos from Wikimedia Commons.
+              {caps.ratings ? (
+                <>
+                  <b>Ratings, prices, hours and photos from Google Maps.</b> Other places from Wikipedia, Wikidata and OpenStreetMap; photos also from Wikimedia Commons.
+                </>
+              ) : (
+                <>
+                  <b>Places from Wikipedia, Wikidata and OpenStreetMap.</b> Photos from Wikimedia Commons.
+                </>
+              )}
             </div>
           </div>
           <div className="pfoot">
