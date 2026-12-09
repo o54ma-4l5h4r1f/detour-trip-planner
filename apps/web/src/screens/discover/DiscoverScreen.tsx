@@ -8,7 +8,8 @@ import { safeHttpUrl } from '../../lib/safeUrl';
 import { DiscoverLayer } from '../../map/discoverLayer';
 import { onMap } from '../../map/mapRegistry';
 import { lookupsAllowedFor } from '../../services/lookupGate';
-import { getPlaces, resolvePhotos, seedOfCandidate, usePlacesCaps } from '../../services/places';
+import { AerialPin, photoClass, photoImgStyle } from '../../components/PhotoBits';
+import { getPlaces, resolvePhotos, type PhotoInfo, seedOfCandidate, usePlacesCaps } from '../../services/places';
 import { selectScope } from '../../state/selectors';
 import { useStore } from '../../state/store';
 import { stayCity } from '../../state/tripSlice';
@@ -41,22 +42,25 @@ import {
 function Thumb({ row }: { row: Row }) {
   const ref = useRef<HTMLDivElement>(null);
   const seen = useSeen(ref);
-  const [url, setUrl] = useState<string | null>(null);
+  const [info, setInfo] = useState<PhotoInfo | null>(null);
+  const url = info?.url ?? null;
   const [bad, setBad] = useState(false);
   // a saved place shown in Discover is a saved-place lookup: gated
-  const blocked = useStore((s) => !!row.saved && !lookupsAllowedFor(s.lookups));
+  const blocked = useStore((s) => !!row.saved && !lookupsAllowedFor(s.lookups) && !s.aerialViews);
+  const aerialOn = useStore((s) => s.aerialViews);
   useEffect(() => {
     if (!seen || blocked) return;
     let live = true;
-    void resolvePhotos(seedOfCandidate(row.d), 120, { saved: !!row.saved }).then((p) => live && setUrl(p[0]?.url ?? null));
+    void resolvePhotos(seedOfCandidate(row.d), 120, { saved: !!row.saved }).then((p) => live && setInfo(p[0] ?? null));
     return () => {
       live = false;
     };
-  }, [seen, row.id, blocked]);
+  }, [seen, row.id, blocked, aerialOn]);
   return (
     <div className="ph th" ref={ref} data-photo={url && !bad ? 'yes' : 'no'}>
       <CategoryIcon category={row.d.category} size={20} />
-      {!blocked && safeHttpUrl(url) && !bad && <img src={safeHttpUrl(url)} alt="" loading="lazy" draggable={false} onError={() => setBad(true)} />}
+      {!blocked && safeHttpUrl(url) && !bad && <img className={photoClass(info)} src={safeHttpUrl(url)} alt="" loading="lazy" draggable={false} style={photoImgStyle(info)} {...(info?.kind ? { title: info.kind === 'aerial' ? 'Aerial view of the spot' : 'Photo taken near this place' } : {})} onError={() => setBad(true)} />}
+      {!blocked && safeHttpUrl(url) && !bad && <AerialPin meta={info} />}
     </div>
   );
 }

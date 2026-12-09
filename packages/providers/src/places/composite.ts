@@ -12,7 +12,8 @@
  * details()/detailsBatch() for SAVED places go keyless first (wiki/wikiDetails.ts: Wikidata -> Wikipedia ->
  * Nominatim reverse), Overpass only as a short optional last attempt when a mirror answered recently.
  */
-import { haversineM, type Category, type LatLng } from '@detour/shared';
+import { haversineM, type Category, type LatLng, type PhotoMeta } from '@detour/shared';
+import { PhotoFallback, type FallbackOptions, type FallbackResult, type PhotoItem } from '../photos';
 import { ProviderError, resolveDeps, type KeyValueCache, type ProviderDeps } from '../core';
 import { foldText, nameSimilarity } from '../osm/match';
 import { OSM_CAPABILITIES, OsmPlacesProvider, type BatchOptions, type OsmOptions } from '../osm/OsmPlacesProvider';
@@ -227,6 +228,8 @@ export interface CompositeOptions extends ProviderDeps {
   runners?: Partial<Record<SourceId, SourceRunner>>;
   /** Network requests of one Discover query's Nominatim source (default 20, about 22 s). */
   nominatimMaxRequests?: number;
+  /** Tuning of the photo fallback chain (tests). */
+  photoFallback?: Omit<import('../photos').FallbackDeps, 'fetch'>;
 }
 
 export interface DetailsBatchOptions extends BatchOptions {
@@ -271,6 +274,13 @@ export function balance(sorted: readonly PlaceDetails[], limit: number): PlaceDe
 /** Overpass category groups, most useful first (cafés and food are what the other sources lack most). */
 export const OVERPASS_GROUPS: readonly (readonly Category[])[] = [['food', 'cafe'], ['shopping'], ['nature', 'water'], ['viewpoint', 'culture'], ['activity']];
 
+/** Photos from the wiki path are real photos of the place: say so (provenance and credit page per photo). */
+export function withPhotoMeta(p: PlaceDetails): PlaceDetails {
+  if (p.photoMeta || p.photos.length === 0) return p;
+  const source: PhotoMeta['source'] = p.source === 'wikipedia' ? 'wikipedia' : 'wikidata';
+  return { ...p, photoMeta: p.photos.map((url, i): PhotoMeta => ({ url, kind: 'photo', source, ...(p.photoCredits?.[i] ? { creditUrl: p.photoCredits[i] as string } : {}) })) };
+}
+
 const msg = (e: unknown): string => (e instanceof Error ? e.message : 'failed');
 const isAbort = (e: unknown): boolean => e instanceof ProviderError && e.code === 'aborted';
 
@@ -286,6 +296,8 @@ export class CompositePlacesProvider implements PlacesProvider {
   private userAgent: string | undefined;
   private overpassOkAt = 0;
   private overpassFailAt = 0;
+  /** Photo fallbacks (Commons GeoSearch, Openverse, aerial): one instance per provider, so its caches live for the session. */
+  readonly photoFallback: PhotoFallback;
 
   constructor(opts: CompositeOptions = {}) {
     const deps = resolveDeps(opts);
@@ -294,6 +306,7 @@ export class CompositePlacesProvider implements PlacesProvider {
     this.budget = { ...DEFAULT_BUDGET_MS, ...opts.budgetMs };
     this.overpass = opts.overpass ?? new OsmPlacesProvider({ ...o, ...deps, maxAttempts: 1, timeoutMs: this.budget.overpass });
     this.deps = deps;
+    this.photoFallback = new PhotoFallback({ fetch: deps.fetch, ...(opts.photoFallback ?? {}) });
     this.wikiHeaders = opts.headers;
     this.userAgent = opts.nominatimUserAgent;
     const wd = { fetch: deps.fetch, cache: deps.cache, headers: opts.headers };
@@ -416,6 +429,23 @@ export class CompositePlacesProvider implements PlacesProvider {
     return r.items;
   }
 
+  /**
+   * Picture for a place the wiki sources gave none: Commons GeoSearch (named -> photo, else nearby), Openverse
+   * (distinctive names), then an aerial view. See photos/chain.ts. Cached per place for the session.
+   */
+  fallbackPhotos(item: PhotoItem, opts: FallbackOptions = {}): Promise<FallbackResult> {
+    return this.photoFallback.resolve(item, opts);
+  }
+
+  /** Top Nominatim candidates for a name-only place (the "Review" pick); nothing is applied. */
+  nameCandidates(ref: PlaceRef, limit = 5): Promise<PlaceDetails[]> {
+    return this.osm.nameCandidates(ref, limit);
+  }
+
+  aerialPhoto(item: Pick<PhotoItem, 'id' | 'lat' | 'lng'>): Promise<PhotoMeta> {
+    return this.photoFallback.aerial(item);
+  }
+
   /** Keyless first (Wikidata / Wikipedia / Nominatim), see `detailsBatch`. */
   async details(ref: PlaceRef): Promise<PlaceDetails | null> {
     const [p] = await this.detailsBatch([ref], { photos: true });
@@ -466,6 +496,7 @@ export class CompositePlacesProvider implements PlacesProvider {
       return { places, reports: places.map((p) => ({ source: p?.source ?? 'none', tried: ['overpass'] as DetailsPath[], confidence: p?.matchConfidence ?? 0 })), requests: noReq, errors: [], overpass: 'ok' };
     }
     const { places, reports } = wiki;
+    places.forEach((p, i) => (places[i] = p ? withPhotoMeta(p) : p));
     const emit = (i: number, final = true): void => opts.onPlace?.({ index: i, place: places[i] ?? null, report: reports[i] as DetailsReport, final });
 
     // name-only refs: Nominatim name search through the OSM provider (no Overpass involved)

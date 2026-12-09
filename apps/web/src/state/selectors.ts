@@ -1,6 +1,7 @@
 import type { Category, Place } from '@detour/shared';
 import { CATEGORIES } from '@detour/shared';
 import { matchesQuery } from '../lib/search';
+import { listOk } from '../lib/lists';
 
 /** The slice of store state the selectors need (keeps them testable without the store). */
 export interface SelectionState {
@@ -8,6 +9,8 @@ export interface SelectionState {
   countries: Record<string, boolean>;
   cities: Record<string, boolean>;
   cats: Partial<Record<Category, boolean>>;
+  /** Selected Google Maps lists (name or group -> true); empty / absent = every list. */
+  lists?: Record<string, boolean> | undefined;
 }
 
 export const cityKey = (cc: string | undefined, city: string | undefined): string => `${cc ?? '??'}|${city ?? ''}`;
@@ -21,8 +24,9 @@ export const anyCategory = (s: Pick<SelectionState, 'cats'>): boolean => Object.
  */
 export const isAdded = (p: Pick<Place, 'source'>): boolean => p.source === 'discover';
 
-export const categoryOk = (s: Pick<SelectionState, 'cats'>, p: Place): boolean =>
-  isAdded(p) || !anyCategory(s) || !!s.cats[p.category];
+/** The type filter and the list filter both pass (places added from Discover always do). */
+export const categoryOk = (s: Pick<SelectionState, 'cats' | 'lists'>, p: Place): boolean =>
+  isAdded(p) || ((!anyCategory(s) || !!s.cats[p.category]) && listOk(s.lists ?? {}, p));
 
 export function inSelection(s: SelectionState, p: Place): boolean {
   return (
@@ -63,9 +67,10 @@ export function countByCity(places: Place[], cc: string): Array<[string, number]
 
 /** Category counts among the selected countries/cities, or among all places when no country is picked. */
 export function countByCategory(s: SelectionState): Array<[Category, number]> {
-  const base = anyCountry(s)
+  const base = (anyCountry(s)
     ? s.places.filter((p) => s.countries[p.countryCode ?? '??'] && s.cities[cityKey(p.countryCode, placeCity(p))])
-    : s.places;
+    : s.places
+  ).filter((p) => isAdded(p) || listOk(s.lists ?? {}, p));
   const m = new Map<Category, number>();
   for (const p of base) m.set(p.category, (m.get(p.category) ?? 0) + 1);
   return CATEGORIES.filter((c) => m.has(c))

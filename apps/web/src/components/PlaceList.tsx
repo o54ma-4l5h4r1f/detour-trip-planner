@@ -5,6 +5,7 @@ import { useStore } from '../state/store';
 import { anyCountry, filterPlaces } from '../state/selectors';
 import { regionName } from '../lib/regions';
 import { CategoryIcon } from './CategoryIcon';
+import { ListBadges, PlaceNote } from './ListsFilter';
 
 export const ROW_H = 54;
 const WINDOW_AFTER = 60;
@@ -37,6 +38,7 @@ function Row({ p }: { p: Place }) {
         <div className="ps" dir="auto">
           {CATEGORY_LABEL[p.category]} · {p.city ?? '—'} · {regionName(p.countryCode ?? '')}
           <RatingTag place={p} />
+          <ListBadges place={p} />
           {p.coordsSource === 'lookup' && (
             <>
               {' '}
@@ -46,6 +48,7 @@ function Row({ p }: { p: Place }) {
             </>
           )}
         </div>
+        <PlaceNote note={p.note} />
       </div>
       <button
         type="button"
@@ -65,10 +68,10 @@ function Row({ p }: { p: Place }) {
 }
 
 export function PlaceList() {
-  const { places, countries, cities, cats, q, setQuery } = useStore();
+  const { places, countries, cities, cats, lists, q, setQuery } = useStore();
   const list = useMemo(
-    () => filterPlaces({ places, countries, cities, cats }, q, regionName),
-    [places, countries, cities, cats, q],
+    () => filterPlaces({ places, countries, cities, cats, lists }, q, regionName),
+    [places, countries, cities, cats, lists, q],
   );
   const any = anyCountry({ countries });
   const box = useRef<HTMLDivElement>(null);

@@ -49,14 +49,14 @@ export function MapView() {
   const [hires, setHires] = useState<Map<string, WorldFeature>>(new Map());
 
   const s = useStore();
-  const { places, countries, cities, cats, step, theme, pinMode, hotId, hoverCC, hoverCity, focusPlace, plan, stays, settings, planView, scopeKey } = s;
+  const { places, countries, cities, cats, lists, step, theme, pinMode, hotId, hoverCC, hoverCity, focusPlace, plan, stays, settings, planView, scopeKey } = s;
   const active = step === 'explore';
   const visible = step !== 'import';
   /** Setup and Plan show the trip: routes, stays and numbered pins instead of the saved-place pins. */
   const planning = step === 'setup' || step === 'plan';
   const tripStep = planning || step === 'discover';
 
-  const sel = useMemo(() => ({ places, countries, cities, cats }), [places, countries, cities, cats]);
+  const sel = useMemo(() => ({ places, countries, cities, cats, lists }), [places, countries, cities, cats, lists]);
 
   /** Opens (or refreshes) the popup for a place. */
   const showPopup = (pl: Place): void => {
@@ -232,7 +232,7 @@ export function MapView() {
       const st = useStore.getState();
       let pts: Array<[number, number]> = st.plan ? planFitPoints({ plan: st.plan, places: st.places, stays: st.stays, view: st.planView }) : [];
       if (!pts.length) {
-        pts = selectScope({ places: st.places, countries: st.countries, cities: st.cities, cats: st.cats })
+        pts = selectScope({ places: st.places, countries: st.countries, cities: st.cities, cats: st.cats, lists: st.lists })
           .filter((p) => p.coords)
           .map((p) => [p.coords!.lat, p.coords!.lng] as [number, number]);
       }

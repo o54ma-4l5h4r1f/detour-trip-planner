@@ -144,6 +144,7 @@ function parseFeature(f: unknown): Parsed | null {
     categorySource: 'guess',
     mustSee: false,
     source: 'import',
+    lists: ['Starred'],
   };
   if (address) place.address = address;
   if (cc) place.countryCode = cc;

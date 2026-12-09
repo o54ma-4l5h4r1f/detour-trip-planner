@@ -14,6 +14,8 @@ import { refocus } from '../plan/PlanContext';
 import { applyFocusIntent, setFocusIntent } from '../../state/focusIntent';
 import type { Place } from '@detour/shared';
 import { useLoadedPhoto } from './cardPhoto';
+import { ListBadges } from '../../components/ListsFilter';
+import { AerialPin, creditTitle, photoClass, photoImgStyle, PhotoLabel } from '../../components/PhotoBits';
 import { useIsPhone } from '../../lib/phone';
 import { buildBoard, type BoardCard, type BoardColumn } from './model';
 
@@ -37,7 +39,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
   const { id, name } = card;
   const ref = useRef<HTMLDivElement>(null);
   // one DOM tree for both layouts: the photo only adds an <img> and a class, so focus and drag survive its arrival
-  const photo = useLoadedPhoto(card.hasPhoto ? card.place : null, ref);
+  const photo = useLoadedPhoto(card.canPhoto ? card.place : null, ref);
   const fly = (kb = false): void => focus(id, kb);
   // after this card's own re-render (photo arrived, layout swapped) the intended control must still hold focus
   useLayoutEffect(() => {
@@ -52,7 +54,8 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
       data-hp={id}
       data-testid="board-card"
       data-photo={photo ? 'yes' : 'no'}
-      {...(photo ? { title: photo.credit ? 'Photo from Wikimedia Commons (see Photo credit)' : 'Photo from Wikimedia Commons' } : {})}
+      data-photo-kind={photo?.meta.kind ?? 'photo'}
+      {...(photo ? { title: photo.meta.kind === 'aerial' ? 'Aerial view of the spot (Esri)' : photo.meta.kind === 'nearby' ? 'Photo taken near this place' : photo.credit ? 'Photo (see Photo credit)' : 'Photo' } : {})}
       onMouseEnter={() => setHot(id)}
       onMouseLeave={() => setHot(null)}
     >
@@ -66,7 +69,9 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
           ))}
         </select>
       </span>
-      {photo ? <img className="bci" src={photo.url} alt="" width={CARD_IMG_W} height={CARD_IMG_H} loading="lazy" decoding="async" draggable={false} /> : null}
+      {photo ? <img className={`bci${photoClass(photo.meta) ? ` ${photoClass(photo.meta)}` : ''}`} src={photo.url} alt="" width={CARD_IMG_W} height={CARD_IMG_H} loading="lazy" decoding="async" draggable={false} style={photoImgStyle(photo.meta)} /> : null}
+      {photo ? <AerialPin meta={photo.meta} /> : null}
+      {photo ? <PhotoLabel meta={photo.meta} /> : null}
       <div className="bcs">
         <div style={{ minWidth: 0 }}>
           <div
@@ -85,6 +90,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
             {card.mustSee ? '★ ' : ''}
             {name}
           </div>
+          <ListBadges place={card.place} max={2} />
           <div className="ps" dir="auto">
             {card.arrive ? (
               <>
@@ -123,7 +129,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
         </div>
       </div>
       {photo?.credit ? (
-        <a className="bcc" href={photo.credit} target="_blank" rel="noopener noreferrer" aria-label="Photo credit" title="Photo credit (Wikimedia Commons)" draggable={false}>
+        <a className="bcc" href={photo.credit} target="_blank" rel="noopener noreferrer" aria-label="Photo credit" title={creditTitle(photo.meta)} draggable={false}>
           ⓘ
         </a>
       ) : null}

@@ -84,6 +84,24 @@ export type WeeklyHours = [
 
 // ───────────────────────── Place ─────────────────────────
 
+/** How trustworthy a picture is as "this place": a real photo of it, a photo taken near it, or an aerial view of the spot. */
+export type PhotoKind = 'photo' | 'nearby' | 'aerial';
+export type PhotoSourceId = 'wikidata' | 'wikipedia' | 'commons' | 'openverse' | 'esri' | 'google';
+/** Per-photo provenance, parallel to `photos[]`. Authors and licences must be displayed with Commons / Openverse images. */
+export interface PhotoMeta {
+  url: string;
+  kind: PhotoKind;
+  source: PhotoSourceId;
+  /** Author (plain text). */
+  credit?: string;
+  /** Short licence name, e.g. "CC BY-SA 4.0". */
+  license?: string;
+  /** Page with the attribution (Commons file page, Openverse landing page). */
+  creditUrl?: string;
+  /** Aerial only: where the place lies inside the image, percent from the left / top (CSS object-position and pin). */
+  focus?: { x: number; y: number };
+}
+
 export type CoordsSource = 'export' | 'url' | 'lookup' | 'none';
 export type CategorySource = 'guess' | 'provider' | 'manual';
 
@@ -132,6 +150,12 @@ export interface Place {
   photoCredits?: string[];
   /** 0..100 prominence from open data (Wikidata sitelinks, Nominatim importance); picks a day's cover photo. */
   popularity?: number;
+  /** Names of the Google Maps lists the place is on: "Starred", a Takeout CSV's file name, "Labelled: Home". Session data. */
+  lists?: string[];
+  /** The user's own note / comment on the place from a Takeout CSV (untrusted text: show with dir="auto", never as HTML). */
+  note?: string;
+  /** Provenance of `photos[]` (same order); absent = real photos from Wikidata / Wikipedia. */
+  photoMeta?: PhotoMeta[];
 }
 
 // ───────────────────────── Trip setup ─────────────────────────

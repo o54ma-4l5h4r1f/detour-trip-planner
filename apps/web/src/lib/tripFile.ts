@@ -17,6 +17,7 @@ import {
 } from '@detour/shared';
 import type { PersistedState, TripSnapshot } from '../state/store';
 import type { ImportStats } from './importer';
+import { cleanListName, cleanNote, MAX_LISTS_PER_PLACE, MAX_LIST_NAME, MAX_NOTE } from './lists';
 import { safeHttpUrl, safePhoto, stripGoogle, type EnrichEntry, type EnrichMap } from './enrichMerge';
 
 export const TRIP_VERSION = 1;
@@ -57,7 +58,7 @@ export interface TripFile {
   exportedAt: string;
   places: Array<Omit<Place, 'mustSee'>>;
   unresolved: Array<Omit<Place, 'mustSee'>>;
-  selection: { countries: Record<string, boolean>; cities: Record<string, boolean>; cats: Partial<Record<Category, boolean>> };
+  selection: { countries: Record<string, boolean>; cities: Record<string, boolean>; cats: Partial<Record<Category, boolean>>; lists?: Record<string, boolean> };
   stays: Stay[];
   settings: Settings;
   assignments: DayAssignment[];
@@ -78,7 +79,7 @@ export type ExportInput = Pick<
   PersistedState,
   | 'places' | 'unresolved' | 'countries' | 'cities' | 'cats' | 'stays' | 'settings' | 'assignments' | 'leftover'
   | 'dwellOverrides' | 'enrich' | 'stayCandidates' | 'manualEdits' | 'importStats'
->;
+> & { lists?: Record<string, boolean> };
 
 const dropMustSee = (p: Place): Omit<Place, 'mustSee'> => {
   const { mustSee: _m, ...rest } = p;
@@ -103,7 +104,7 @@ export function exportTrip(s: ExportInput, now: Date = new Date()): TripFile {
     exportedAt: now.toISOString(),
     places: s.places.map((p) => dropMustSee(stripGoogle(p))),
     unresolved: s.unresolved.map((p) => dropMustSee(stripGoogle(p))),
-    selection: { countries: s.countries, cities: s.cities, cats: s.cats },
+    selection: { countries: s.countries, cities: s.cities, cats: s.cats, lists: s.lists ?? {} },
     stays: s.stays,
     settings: s.settings,
     assignments: s.assignments,
@@ -259,6 +260,17 @@ function placeOf(v: unknown, mapped: boolean): Place {
   }
   const site = safeHttpUrl(v.website);
   if (site) p.website = site;
+  // Google Maps lists and the user's note: untrusted text, length-limited, control characters removed
+  if (v.lists !== undefined) {
+    const lists = arr(v.lists, 'lists', MAX_LISTS_PER_PLACE)
+      .map((x) => (typeof x === 'string' && x.length <= MAX_LIST_NAME * 2 && !FORBIDDEN_KEYS.has(x) ? cleanListName(x) : bad('lists')))
+      .filter(Boolean);
+    if (lists.length > 0) p.lists = [...new Set(lists)];
+  }
+  if (v.note !== undefined && v.note !== null) {
+    const note = cleanNote(str(v.note, 'note', MAX_NOTE * 2, { empty: true }));
+    if (note) p.note = note;
+  }
   // outbound link: always rebuilt, never read from the file
   p.mapsUrl = mapsUrlFor({ ...(p.cid ? { cid: p.cid } : {}), coords: p.coords, name: p.name });
   return p;
@@ -348,6 +360,16 @@ export function importTrip(input: unknown): ParsedTrip {
   const cats: Partial<Record<Category, boolean>> = {};
   for (const [k, v] of Object.entries(isObj(sel.cats) ? sel.cats : {})) cats[oneOf(k, CATEGORIES, 'type filter')] = bool(v, 'type filter');
 
+  const lists: Record<string, boolean> = {};
+  if (sel.lists !== undefined) {
+    const li = isObj(sel.lists) ? sel.lists : (bad('selection') as never);
+    if (Object.keys(li).length > 500) bad('selection');
+    for (const [k, v] of Object.entries(li)) {
+      if (k.length > MAX_LIST_NAME || FORBIDDEN_KEYS.has(k)) bad('selection');
+      lists[cleanListName(k)] = bool(v, 'selection');
+    }
+  }
+
   const settings = settingsOf(j.settings);
 
   const stays: Stay[] = arr(j.stays, 'stays', LIMITS.stays).map((x) => {
@@ -416,6 +438,7 @@ export function importTrip(input: unknown): ParsedTrip {
     countries,
     cities,
     cats,
+    lists,
     stayCandidates,
     enrich,
     stays,

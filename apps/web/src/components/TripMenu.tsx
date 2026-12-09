@@ -26,6 +26,8 @@ export function TripMenu() {
   const id = useId();
   const lookups = useStore((s) => s.lookups);
   const setLookups = useStore((s) => s.setLookups);
+  const aerialViews = useStore((s) => s.aerialViews);
+  const setAerialViews = useStore((s) => s.setAerialViews);
   const hasPlan = useStore((s) => s.assignments.length > 0 && s.stays.length > 0 && s.leftover.length + s.assignments.reduce((n, a) => n + a.placeIds.length, 0) > 0);
 
   const hasItinerary = useStore((s) => !!s.plan && s.plan.days.some((d) => d.stops.length > 0));
@@ -266,6 +268,17 @@ export function TripMenu() {
                   <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer">
                     What is sent?
                   </a>
+                </p>
+              </div>
+              <div className="tprivacy">
+                <div className="rowb">
+                  <span id={`${id}-av`}>
+                    <b style={{ fontWeight: 600 }}>Use aerial views when no photo is found</b>
+                  </span>
+                  <button type="button" role="switch" aria-checked={aerialViews} aria-labelledby={`${id}-av`} aria-describedby={`${id}-avd`} className={`tog ${aerialViews ? 'on' : ''}`} onClick={() => setAerialViews(!aerialViews)} />
+                </div>
+                <p className="mute" id={`${id}-avd`}>
+                  A satellite picture of the spot from Esri, loaded like a map tile (the tile containing the place is requested).
                 </p>
               </div>
               <GoogleSection onSay={setMsg} />

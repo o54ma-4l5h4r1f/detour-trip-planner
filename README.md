@@ -17,6 +17,9 @@ Live: https://o54ma-4l5h4r1f.github.io/detour-trip-planner/
 | `nominatim.openstreetmap.org` (OpenStreetMap) | City names, matching a place to OpenStreetMap, finding saved-by-name places, Discover | Coordinates of selected places; the **name** of a selected place that Wikipedia and Wikidata did not recognise (a name search in a ~300 m box around it), and of a saved-by-name place you asked to find |
 | `overpass-api.de`, `overpass.private.coffee`, `overpass.kumi.systems` (Overpass mirrors) | Optional extra for opening hours and Discover (never required, silently skipped when the mirrors are down) | Coordinates (a small search radius around selected places or your stay). Names are not sent: matching happens in your browser |
 | `*.wikipedia.org`, `www.wikidata.org`, `query.wikidata.org`, `commons.wikimedia.org`, `upload.wikimedia.org` | Photos, articles, nearby landmarks (Discover) | Coordinates of selected places (small-radius lookups) and Wikipedia/Wikidata/Commons identifiers of matched places; for Discover the coordinates of your stay. Photos are loaded from Wikimedia as images |
+| `commons.wikimedia.org` (GeoSearch) | A photo for places Wikipedia/Wikidata do not know | **Coordinates** of selected places (a search of photos geotagged within a few hundred metres; places in the same ~300 m cell share one request). The request carries an `Api-User-Agent` header naming the app |
+| `api.openverse.org` | Fallback photo search (CC-licensed) for places with a distinctive name | The **place name and city** (one request per place, at most 40 a session; stops on 401/429). Openverse images are loaded from `api.openverse.org` |
+| `server.arcgisonline.com` (Esri World Imagery) | "Aerial view" picture when no photo is found (switch below) | The **tile containing the place** (a HEAD request and an image load), like a basemap tile. Loads without the lookup notice, but only for places of your trip |
 | `routing.openstreetmap.de`, `valhalla1.openstreetmap.de` (FOSSGIS) | Walking and driving times | Coordinates of your stays and of the places in your plan |
 | `api.open-meteo.com`, `archive-api.open-meteo.com` | Weather per day | Your stays' coordinates (rounded to 2 decimals) and the trip dates |
 | `api.frankfurter.dev` | Exchange rates for the taxi estimate | The currency code only |
@@ -24,6 +27,7 @@ Live: https://o54ma-4l5h4r1f.github.io/detour-trip-planner/
 
 Every host also sees your IP address. Overpass mirrors: Detour used to list `maps.mail.ru` as a fourth mirror. It was **removed** so that coordinates of personal places are not sent to a server run by a Russian company; the three mirrors listed above remain.
 
+- **Photos, in this order:** the Wikidata / Wikipedia picture of a confidently matched place; a Commons photo that names the place within 400 m; an Openverse photo whose title and tags name the place and its city; a photo taken near the place (labelled **Nearby**, never passed off as the place); an Esri **Aerial view** of the spot (labelled, desaturated, with a pin). Commons and Openverse photos show author, licence and source behind the (i) link; the aerial view credits "Esri, Maxar, Earthstar Geographics, and the GIS User Community". Trip menu → **Use aerial views when no photo is found** switches the last step off.
 - **Turning lookups off.** Trip menu → **Look up place details online** (a switch; on by default, but nothing is looked up until you answer the one-time notice in the Explore panel with **OK**; **Turn off** there disables lookups). Open the app with `?enrich=off` to force it off for the session. Until you answer the notice, and when off, no request to Nominatim, Overpass, Wikidata, Wikipedia or Commons is made for your saved places, and saved places show no photos. Discover is an explicit action that searches around your stay, so it still contacts those services (and says so in its panel). Routes, weather, exchange rates and map tiles have no switch: they only receive coordinates, dates or a currency as listed above.
 
 ## Google ratings (optional)
@@ -72,7 +76,7 @@ Google ratings, prices and Google-sourced opening hours are session content and 
 
 1. Open [takeout.google.com](https://takeout.google.com/) and deselect everything.
 2. Tick **Saved** and **Maps (your places)**, then export.
-3. Unzip and use **Saved Places.json**.
+3. Drop the whole **.zip** (or the unzipped `Saved` folder, or single files) on the import screen. Detour reads only `Saved Places.json` (starred places), `Saved/*.csv` (one file per list: Want to go, Favourites, Travel plans, your own lists) and `Labeled places.json`; every other file in the archive is ignored unread. List files carry no coordinates, so those places are located by name on request ("Find these on the map", about one per second, nothing starts by itself).
 
 ## Development
 

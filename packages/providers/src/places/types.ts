@@ -1,4 +1,5 @@
-import type { Category, WeeklyHours } from '@detour/shared';
+import type { Category, PhotoMeta, WeeklyHours } from '@detour/shared';
+import type { FallbackOptions, FallbackResult, PhotoItem } from '../photos';
 import type { PlaceDetails, PlaceRef, PlacesCapabilities } from '@detour/shared/src/api';
 
 export type { PlaceDetails, PlaceRef, PlacesCapabilities };
@@ -37,6 +38,9 @@ export interface PlacesProvider {
    * Providers whose photos need authenticated resolution (Google with OAuth: no key in a URL) turn a `photos[]` entry
    * into a loadable URL here. Providers that return direct URLs may omit it.
    */
+  /** Aerial view of a spot (Esri tile), no lookup involved. */
+  aerialPhoto?(item: Pick<PhotoItem, 'id' | 'lat' | 'lng'>): Promise<PhotoMeta>;
+  fallbackPhotos?(item: PhotoItem, opts?: FallbackOptions): Promise<FallbackResult>;
   resolvePhoto?(photoName: string, maxWidthPx: number): Promise<ResolvedPhoto | null>;
 }
 

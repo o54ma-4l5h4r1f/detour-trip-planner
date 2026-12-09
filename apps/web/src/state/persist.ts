@@ -67,6 +67,7 @@ const pick = (s: State) => ({
   countries: s.countries,
   cities: s.cities,
   cats: s.cats,
+  lists: s.lists,
   stayCandidates: s.stayCandidates,
   enrich: s.enrich,
   discover: s.discover,

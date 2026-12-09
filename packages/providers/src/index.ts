@@ -3,6 +3,7 @@
  * Each factory takes `{ fetch?, cache? }`; see KeyValueCache.
  */
 export {
+  fnv1a,
   MemoryCache,
   ProviderError,
   randomId128,
@@ -150,3 +151,4 @@ export {
   type WikiDetailsResult,
   type WikiRef,
 } from './wiki/wikiDetails';
+export * from './photos';

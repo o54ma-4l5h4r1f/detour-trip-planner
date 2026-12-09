@@ -2,7 +2,7 @@
  * Request / response types for the Detour worker API (all JSON, all under /api).
  * Errors on any endpoint: `ApiErrorBody` with a 4xx (bad input), 429 (rate/quota), 502 (upstream), 503 (unconfigured).
  */
-import type { Category, LatLng, Mode, WeeklyHours } from './index';
+import type { Category, LatLng, Mode, PhotoMeta, WeeklyHours } from './index';
 
 export interface ApiErrorBody {
   error: { code: string; message: string };
@@ -116,6 +116,8 @@ export interface PlaceRef {
   lng?: number;
   /** Upper case ISO 3166-1 alpha-2 when known; lets name-only lookups bias towards a country. */
   countryCode?: string;
+  /** Name-only lookups: search these countries first (ISO alpha-2), then worldwide. */
+  bias?: { countryCodes?: string[] };
 }
 
 export interface PlaceDetails {
@@ -154,6 +156,8 @@ export interface PlaceDetails {
   commons?: string;
   /** Attribution pages (Commons file pages), parallel to `photos`. */
   photoCredits?: string[];
+  /** Provenance, licence and attribution per photo (parallel to `photos`); see PhotoMeta. */
+  photoMeta?: PhotoMeta[];
   /** Structured author attributions per photo (parallel to `photos`); must be shown with Google photos. */
   photoAttributions?: { name: string; uri?: string }[][];
   /** Upper case ISO 3166-1 alpha-2, when the provider knows it. */

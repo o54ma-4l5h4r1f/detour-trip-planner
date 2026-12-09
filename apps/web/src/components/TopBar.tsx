@@ -12,12 +12,12 @@ const tripMenu = (
 );
 
 export function TopBar() {
-  const { step, places, countries, cities, cats, pinMode, theme, setStep, setPinMode, setTheme } = useStore();
+  const { step, places, countries, cities, cats, lists, pinMode, theme, setStep, setPinMode, setTheme } = useStore();
   const phone = useIsPhone();
   const has = places.length > 0;
   const ready = useMemo(
-    () => anyCountry({ countries }) && selectScope({ places, countries, cities, cats }).length > 0,
-    [places, countries, cities, cats],
+    () => anyCountry({ countries }) && selectScope({ places, countries, cities, cats, lists }).length > 0,
+    [places, countries, cities, cats, lists],
   );
   const enabled = (k: string): boolean => k === 'import' || (k === 'explore' ? has : ready);
   if (phone) return <PhoneTop enabled={enabled} />;

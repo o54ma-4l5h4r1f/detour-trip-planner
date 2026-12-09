@@ -31,6 +31,8 @@ export interface SheetData {
   wikipedia?: string;
   popularTimes?: number[][];
   photo: PhotoSeed;
+  lists?: string[];
+  note?: string;
   /** Saved places carry no Wikimedia ids: ask the provider by name and position. */
   photoByDetails: boolean;
 }
@@ -114,11 +116,16 @@ export function sheetFromSaved(p: Place & { coords: LatLng }, cand?: PlaceDetail
       wikidata: cand?.wikidata,
       wikipedia: cand?.wikipedia,
       commons: cand?.commons,
+      category: p.category,
+      city: p.city,
+      countryCode: p.countryCode,
     },
     photoByDetails: !cand,
   };
   if (cand?.website) s.website = cand.website;
   if (cand?.wikipedia) s.wikipedia = cand.wikipedia;
   if (cand?.popularTimes) s.popularTimes = cand.popularTimes;
+  if (p.lists) s.lists = p.lists;
+  if (p.note) s.note = p.note;
   return s;
 }

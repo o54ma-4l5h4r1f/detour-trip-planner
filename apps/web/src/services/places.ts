@@ -1,4 +1,6 @@
 import { CompositePlacesProvider, isGooglePhotoName, type PlaceDetails, type PlacesProvider } from '@detour/providers';
+import type { Category, PhotoMeta } from '@detour/shared';
+import { useStore } from '../state/store';
 import { SessionCache } from '../engine/sessionCache';
 import { lookupsAllowed } from './lookupGate';
 import { googleSession, useGoogle } from './google/session';
@@ -56,7 +58,23 @@ export interface PhotoInfo {
   /** Google photos: the authors, which must be shown with the image. */
   authors?: { name: string; uri?: string }[];
   google?: true;
+  /** Absent = a real photo. `nearby`: taken near the place; `aerial`: a map-tile view of the spot. */
+  kind?: PhotoMeta['kind'];
+  source?: PhotoMeta['source'];
+  author?: string;
+  license?: string;
+  focus?: { x: number; y: number };
 }
+
+const infoOfMeta = (m: PhotoMeta, url: string): PhotoInfo => ({
+  url,
+  ...(m.creditUrl ? { credit: m.creditUrl } : {}),
+  ...(m.kind !== 'photo' ? { kind: m.kind } : {}),
+  source: m.source,
+  ...(m.credit ? { author: m.credit } : {}),
+  ...(m.license ? { license: m.license } : {}),
+  ...(m.focus ? { focus: m.focus } : {}),
+});
 
 /** Commons file page of a `Special:FilePath/<file>` URL or an upload.wikimedia.org URL. */
 export function creditFromUrl(url: string): string | undefined {
@@ -78,6 +96,9 @@ export interface PhotoSeed {
   wikidata?: string | undefined;
   wikipedia?: string | undefined;
   commons?: string | undefined;
+  category?: Category | undefined;
+  city?: string | undefined;
+  countryCode?: string | undefined;
 }
 
 type PhotosFor = (p: Pick<PlaceDetails, 'wikidata' | 'wikipedia' | 'commons'>, width?: number) => Promise<{ photos: string[]; photoCredits: string[] }>;
@@ -85,6 +106,8 @@ const photosForOf = (p: PlacesProvider): PhotosFor | null => {
   const f = (p as unknown as { photosFor?: PhotosFor }).photosFor;
   return typeof f === 'function' ? f.bind(p) : null;
 };
+
+const photoKey = (u: string): string => (/Special:FilePath\/([^?#]+)/.exec(u)?.[1] ?? u).toLowerCase();
 
 const photoCache = new Map<string, Promise<PhotoInfo[]>>();
 let running = 0;
@@ -112,6 +135,7 @@ export const seedOfCandidate = (d: PlaceDetails): PhotoSeed => ({
   wikidata: d.wikidata,
   wikipedia: d.wikipedia,
   commons: d.commons,
+  category: d.category,
 });
 
 /**
@@ -121,8 +145,16 @@ export const seedOfCandidate = (d: PlaceDetails): PhotoSeed => ({
  */
 export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: boolean; byDetails?: boolean; saved?: boolean; google?: boolean } = {}): Promise<PhotoInfo[]> {
   // a SAVED place's photos are a lookup about it: only through the gate (Discover candidates are not)
-  if (opts.saved && !lookupsAllowed()) return Promise.resolve([]);
-  const key = `${googleSession().getSnapshot().epoch}|${seed.id}|${width}|${opts.all ? 'all' : 'one'}|${opts.google ? 'g' : ''}|${opts.byDetails ? 'd' : ''}`;
+  if (opts.saved && !lookupsAllowed()) {
+    // an aerial view is a map tile of a place of the trip: it needs no lookup consent
+    if (!seed.coords || !useStore.getState().aerialViews) return Promise.resolve([]);
+    const c = seed.coords;
+    return getKeyless()
+      .aerialPhoto?.({ id: seed.id, lat: c.lat, lng: c.lng })
+      .then((m) => [infoOfMeta(m, m.url)], (): PhotoInfo[] => []) ?? Promise.resolve([]);
+  }
+  const aerialOn = useStore.getState().aerialViews;
+  const key = `${googleSession().getSnapshot().epoch}|${seed.id}|${width}|${opts.all ? 'all' : 'one'}|${opts.google ? 'g' : ''}|${opts.byDetails ? 'd' : ''}|${aerialOn ? 'a' : ''}`;
   const hit = photoCache.get(key);
   if (hit) return hit;
   const run = async (): Promise<PhotoInfo[]> => {
@@ -178,7 +210,27 @@ export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: bool
       const credit = credits[i] ?? creditFromUrl(r);
       return [{ url, ...(credit ? { credit } : {}) }];
     });
-    return [...gPhotos, ...direct];
+    const real = [...gPhotos, ...direct];
+    // nothing (or few, in the sheet) from Wikidata / Wikipedia: Commons GeoSearch, Openverse, then an aerial view
+    const extra: PhotoInfo[] = [];
+    if (seed.coords && prov.fallbackPhotos && (real.length === 0 || (opts.all && real.length < 3))) {
+      try {
+        const fb = await prov.fallbackPhotos(
+          { id: seed.id, name: seed.name, lat: seed.coords.lat, lng: seed.coords.lng, ...(seed.category ? { category: seed.category } : {}), ...(seed.city ? { city: seed.city } : {}) },
+          { aerial: real.length === 0 && aerialOn, openverse: real.length === 0, width: Math.max(width, 480) },
+        );
+        const have = new Set(refs.map(photoKey));
+        for (const m of fb.photoMeta) {
+          if (have.has(photoKey(m.url))) continue;
+          let url: string | null = m.url;
+          if (m.url.startsWith('https://commons.wikimedia.org/')) url = prov.photoUrl?.(m.url, width) ?? m.url;
+          extra.push(infoOfMeta(m, url));
+        }
+      } catch {
+        /* no photo is a fine answer */
+      }
+    }
+    return [...real, ...extra.filter((e) => !e.kind), ...extra.filter((e) => e.kind === 'nearby'), ...extra.filter((e) => e.kind === 'aerial')];
   };
   const p = slot(run);
   photoCache.set(key, p);

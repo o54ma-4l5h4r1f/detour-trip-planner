@@ -19,7 +19,7 @@
  * which also decides replan-vs-reschedule) and the host's state is re-read before every batch.
  */
 import { haversineM, type LatLng, type Place, type PlaceDetails, type PlaceRef, type ReverseGeocode } from '@detour/shared';
-import { needsCity, type EnrichBatch, type EnrichMap, type Track } from '../lib/enrichMerge';
+import { biasCountries, needsCity, type EnrichBatch, type EnrichMap, type Track } from '../lib/enrichMerge';
 import { anyCountry, inSelection } from '../state/selectors';
 
 /** One streamed answer for the place at `index` of the batch (the provider's DetailsUpdate, narrowed). */
@@ -219,6 +219,11 @@ export class Enricher {
     for (const p of s.unresolved) if (!ids || ids.includes(p.id)) this.wanted.add(p.id);
     for (const t of TRACKS) if (this.state[t] === 'stopped') this.wake[t]?.();
     this.poke();
+  }
+
+  /** Take names back that `requestResolve` queued but the loop has not started (pause / stop). */
+  cancelResolve(ids: readonly string[]): void {
+    for (const id of ids) this.wanted.delete(id);
   }
 
   /** Abort everything in flight and end the loops (new import, start over). */
@@ -448,6 +453,11 @@ export class Enricher {
       }
       if (p.cid) r.cid = p.cid;
       if (p.ftid) r.ftid = p.ftid;
+      // name-only places: search the user's own countries first (many names exist in several countries)
+      if (t === 'resolved') {
+        const cc = biasCountries(this.host.get().places);
+        if (cc.length > 0) r.bias = { countryCodes: cc };
+      }
       return r;
     };
     this.host.apply({ marks: batch.map((p) => ({ id: p.id, track: t, status: 'pending' as const })) });

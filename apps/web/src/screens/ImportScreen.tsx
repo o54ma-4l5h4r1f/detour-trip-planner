@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImportError } from '../lib/importer';
+import { filesFromDrop, filesFromInput } from '../services/dropFiles';
+import type { PickedFile } from '../services/importFile';
 import { SharedTripCard } from '../components/SharedTripCard';
 import { useStore } from '../state/store';
 
@@ -9,33 +11,49 @@ type Status =
   | { kind: 'error'; message: string }
   | { kind: 'done'; places: number; countries: number; noCoords: number };
 
+interface Pending {
+  r: Extract<Awaited<ReturnType<typeof import('../services/importFile').readImportFiles>>, { kind: 'takeout' }>;
+}
+
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 export function ImportScreen() {
-  const { places, loadImport, loadTrip, setStep, startOver } = useStore();
+  const { places, unresolved, loadTrip, mergeImport, setStep, startOver } = useStore();
+  const [pending, setPending] = useState<Pending | null>(null);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [over, setOver] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  async function handle(file: File | undefined): Promise<void> {
-    if (!file) return;
+  function finish(r: Pending['r'], mode: 'add' | 'replace'): void {
+    mergeImport(r.places, r.unresolved, r.stats, mode);
+    setPending(null);
+    const s = useStore.getState();
+    setStatus({ kind: 'done', places: s.places.length, countries: new Set(s.places.map((p) => p.countryCode ?? '??')).size, noCoords: s.unresolved.length });
+    timer.current = setTimeout(() => setStep('explore'), 1400);
+  }
+
+  async function handle(picked: PickedFile[]): Promise<void> {
+    if (picked.length === 0) return;
     setStatus({ kind: 'busy' });
     try {
-      const { readImportFile } = await import('../services/importFile'); // parsing, borders and city lookup: only fetched for a file
-      const r = await readImportFile(file);
+      const { readImportFiles } = await import('../services/importFile'); // parsing, borders and city lookup: only fetched for files
+      const r = await readImportFiles(picked);
       if (r.kind === 'trip') {
         loadTrip(r.trip); // a Detour trip file: restores the session and opens the plan
         setStatus({ kind: 'idle' });
         return;
       }
-      loadImport(r.places, r.unresolved, r.stats);
-      setStatus({ kind: 'done', places: r.places.length, countries: r.countries, noCoords: r.unresolved.length });
-      timer.current = setTimeout(() => setStep('explore'), 1400);
+      if (useStore.getState().places.length + useStore.getState().unresolved.length > 0) {
+        setStatus({ kind: 'idle' });
+        setPending({ r }); // ask: add to the current places, or replace them
+        return;
+      }
+      finish(r, 'replace');
     } catch (e) {
       setStatus({
         kind: 'error',
-        message: e instanceof ImportError ? e.message : 'Something went wrong reading that file. Please try again.',
+        message: e instanceof ImportError ? e.message : 'Something went wrong reading those files. Please try again.',
       });
     }
   }
@@ -74,6 +92,12 @@ export function ImportScreen() {
                 Unzip and drop <b>Saved Places.json</b> here. The file is read in your browser and never uploaded.
               </span>
             </li>
+            <li>
+              <i>04</i>
+              <span>
+                For all your lists, also tick <b>Saved</b> in Takeout and drop the whole <b>.zip</b> (or the <code>Saved</code> folder).
+              </span>
+            </li>
           </ol>
           <p className="mute">
             To add place types, opening hours and photos, Detour sends the names and coordinates of the places <b>you select</b>{' '}
@@ -97,25 +121,52 @@ export function ImportScreen() {
             onDrop={(e) => {
               e.preventDefault();
               setOver(false);
-              void handle(e.dataTransfer.files[0]);
+              void filesFromDrop(e.dataTransfer).then(handle);
             }}
           >
             <input
               type="file"
               id="file"
               className="sr-only"
-              accept=".json,application/json"
-              aria-label="Choose Saved Places.json or a Detour trip file"
+              accept=".json,.csv,.zip,application/json,application/zip,text/csv"
+              multiple
+              aria-label="Choose Takeout files: Saved Places.json, list CSVs, the .zip, or a Detour trip file"
               onChange={(e) => {
-                void handle(e.target.files?.[0]);
+                void handle(filesFromInput(e.target.files));
                 e.target.value = '';
               }}
             />
-            <div className="big serif">Drop Saved Places.json</div>
+            <div className="big serif">Drop your Takeout</div>
             <div className="mute">
-              or click to choose · <code>.json</code> from Google Takeout, or a saved Detour trip
+              the <code>.zip</code>, the <code>Saved</code> folder, or files: <code>Saved Places.json</code>, list <code>.csv</code>, or a saved Detour trip
             </div>
           </label>
+          <label className="link" style={{ display: 'inline-block', margin: '8px 4px 0', cursor: 'pointer' }}>
+            or choose a folder
+            <input
+              type="file"
+              className="sr-only"
+              aria-label="Choose a Takeout folder"
+              {...({ webkitdirectory: '' } as Record<string, string>)}
+              onChange={(e) => {
+                void handle(filesFromInput(e.target.files));
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {pending && (
+            <div className="note" role="alertdialog" aria-label="Add or replace">
+              <b>{plural(places.length + unresolved.length, 'place', 'places')} already loaded.</b> Add these {plural(pending.r.places.length + pending.r.unresolved.length, 'place', 'places')} to them (duplicates are merged and lists combined), or replace everything?
+              <div className="impacts">
+                <button type="button" className="btn ghost" onClick={() => finish(pending.r, 'add')}>
+                  Add to current places
+                </button>
+                <button type="button" className="btn ghost" onClick={() => finish(pending.r, 'replace')}>
+                  Replace
+                </button>
+              </div>
+            </div>
+          )}
           <div role="status" aria-live="polite">
             {status.kind === 'busy' && <div className="note">Reading your places…</div>}
             {status.kind === 'done' && (

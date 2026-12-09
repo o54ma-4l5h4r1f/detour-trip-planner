@@ -47,9 +47,9 @@ function Live() {
 
 export function SetupScreen() {
   const s = useStore();
-  const { settings, stays, pick, places, countries, cities, cats } = s;
+  const { settings, stays, pick, places, countries, cities, cats, lists } = s;
   const [note, setNote] = useState<WindowNote>(null);
-  const scope = useMemo(() => selectScope({ places, countries, cities, cats }), [places, countries, cities, cats]);
+  const scope = useMemo(() => selectScope({ places, countries, cities, cats, lists }), [places, countries, cities, cats, lists]);
   const cityNames = useMemo(() => [...new Set(scope.map((p) => p.city).filter((c): c is string => !!c))], [scope]);
   const taxiCc = useMemo(() => taxiCountries(stays, settings.days, places), [stays, settings.days, places]);
   const stayCities = useMemo(() => stays.map((st) => stayCity(st, places)), [stays, places]);

@@ -23,6 +23,8 @@ export interface BoardCard {
   canDown: boolean;
   /** The place carries a photo (it may still be loading): the card shows the photo layout once the image is ready. */
   hasPhoto: boolean;
+  /** The place has a position, so a photo may be looked up for it (Commons nearby, Openverse, aerial view). */
+  canPhoto: boolean;
 }
 
 /**
@@ -125,6 +127,7 @@ export function buildBoard(inp: BoardInput): Board {
             canUp: it.index > 0,
             canDown: it.index < v.stops - 1,
             hasPhoto: !!p.photos?.[0],
+            canPhoto: !!p.coords,
           },
         });
       }
@@ -163,6 +166,7 @@ export function buildBoard(inp: BoardInput): Board {
       canUp: false,
       canDown: false,
       hasPhoto: !!p.photos?.[0],
+      canPhoto: !!p.coords,
     });
   }
   return { columns, later };

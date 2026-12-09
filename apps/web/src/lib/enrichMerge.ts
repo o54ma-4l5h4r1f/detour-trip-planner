@@ -20,6 +20,29 @@ export const CONFIDENT = 0.6;
  */
 export const LOCATE_MIN = 0.5;
 
+/**
+ * Confidence a name-only hit needs: 0.5 as always, but a hit in a country where none of the user's located places is
+ * needs 0.6 (a name like "Central Park Cafe" exists in many countries; the user's own countries are the better bet).
+ */
+export function locateThreshold(known: ReadonlySet<string>, d: Pick<PlaceDetails, 'countryCode'>): number {
+  return known.size > 0 && d.countryCode && !known.has(d.countryCode) ? CONFIDENT : LOCATE_MIN;
+}
+
+/** Countries of the user's located places, most places first, covering >= 90 % of them (max 6): the search bias for name-only places. */
+export function biasCountries(places: readonly Pick<Place, 'countryCode' | 'coords'>[]): string[] {
+  const m = new Map<string, number>();
+  let n = 0;
+  for (const p of places) if (p.coords && p.countryCode) (m.set(p.countryCode, (m.get(p.countryCode) ?? 0) + 1), n++);
+  const out: string[] = [];
+  let sum = 0;
+  for (const [cc, c] of [...m].sort((a, b) => b[1] - a[1])) {
+    out.push(cc);
+    sum += c;
+    if (sum >= 0.9 * n || out.length >= 6) break;
+  }
+  return out;
+}
+
 export type Track = 'details' | 'city' | 'resolved';
 export type TrackStatus = 'pending' | 'done' | 'none' | 'error';
 export type EnrichEntry = { [K in Track]?: TrackStatus };
@@ -251,6 +274,7 @@ export function reduceEnrichment(s: EnrichInput, batch: EnrichBatch): EnrichOutp
       if (final !== false) enrich = bump(enrich, id, 'details', 'done');
     } else if (final !== false) enrich = bump(enrich, id, 'details', 'none');
   }
+  const knownCountries = new Set(places.flatMap((p) => (p.coords && p.countryCode ? [p.countryCode] : [])));
   for (const { id, d } of batch.resolved ?? []) {
     const u = unresolved.find((x) => x.id === id);
     if (!u) continue;
@@ -258,7 +282,7 @@ export function reduceEnrichment(s: EnrichInput, batch: EnrichBatch): EnrichOutp
       enrich = bump(enrich, id, 'resolved', 'error');
       continue;
     }
-    if (d.resolved && d.coords && Number.isFinite(d.coords.lat) && Number.isFinite(d.coords.lng) && (d.matchConfidence ?? 0) >= LOCATE_MIN) {
+    if (d.resolved && d.coords && Number.isFinite(d.coords.lat) && Number.isFinite(d.coords.lng) && (d.matchConfidence ?? 0) >= locateThreshold(knownCountries, d)) {
       let p: Place = locatePlace(u, d);
       if ((d.matchConfidence ?? 0) >= CONFIDENT) {
         const r = applyDetails(p, d);

@@ -136,7 +136,7 @@ export const tripPlaces = (s: SelectionState & TripMembers): Place[] => {
 /** What the user picked: country, city and type flags (not which places that happens to include). */
 const selectionSig = (s: SelectionState): string => {
   const on = (m: Record<string, boolean | undefined>): string => Object.keys(m).filter((k) => m[k]).sort().join(',');
-  return `${on(s.countries)};${on(s.cities)};${on(s.cats)}`;
+  return `${on(s.countries)};${on(s.cities)};${on(s.cats)};${on(s.lists ?? {})}`;
 };
 const SIG_SEP = '#';
 export const scopeKeyOf = (s: SelectionState): string => `${selectionSig(s)}${SIG_SEP}${selectScope(s).map((p) => p.id).join()}`;

@@ -5,8 +5,8 @@ import { anyCategory, countByCategory } from '../state/selectors';
 import { CategoryIcon } from './CategoryIcon';
 
 export function TypeFilter() {
-  const { places, countries, cities, cats, toggleCategory, clearCategories } = useStore();
-  const counts = useMemo(() => countByCategory({ places, countries, cities, cats }), [places, countries, cities, cats]);
+  const { places, countries, cities, cats, lists, toggleCategory, clearCategories } = useStore();
+  const counts = useMemo(() => countByCategory({ places, countries, cities, cats, lists }), [places, countries, cities, cats, lists]);
   return (
     <>
       <div className="lbl">

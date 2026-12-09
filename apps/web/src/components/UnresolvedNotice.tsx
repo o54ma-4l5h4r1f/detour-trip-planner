@@ -3,6 +3,8 @@ import { getEnricher } from '../services/enrichRuntime';
 import { safeHttpUrl } from '../lib/safeUrl';
 import { useResolveAllowed } from '../services/lookupGate';
 import { useStore } from '../state/store';
+import { ListBadges } from './ListsFilter';
+import { LocatePanel, ReviewPlace } from './LocatePanel';
 
 export function UnresolvedNotice() {
   const unresolved = useStore((s) => s.unresolved);
@@ -23,19 +25,6 @@ export function UnresolvedNotice() {
       ) : (
         ', so they aren’t on the map yet.'
       )}{' '}
-      {unresolved.length > 0 && (
-        <>
-          <button
-            type="button"
-            className="link"
-            disabled={!canLook}
-            title={canLook ? 'Sends these names to OpenStreetMap (Nominatim) to find a position' : 'Online lookups are off'}
-            onClick={() => ask()}
-          >
-            Find these on the map
-          </button>{' '}
-        </>
-      )}
       {unresolved.length > 0 && !canLook && (
         <span className="mute" data-testid="resolve-off">
           {forced ? 'Online lookups are turned off by the link (?enrich=off). ' : 'Online lookups are turned off: switch them on in the Trip menu to find these. '}
@@ -46,6 +35,7 @@ export function UnresolvedNotice() {
           {open ? 'Hide' : 'Show'}
         </button>
       )}
+      <LocatePanel />
       {open && unresolved.length > 0 && (
         <ul className="orphans">
           {unresolved.map((p) => (
@@ -54,6 +44,8 @@ export function UnresolvedNotice() {
               <button type="button" className="link" disabled={!canLook} onClick={() => ask([p.id])}>
                 Find on map
               </button>
+              <ReviewPlace place={p} />
+              {p.lists && p.lists.length > 0 && <ListBadges place={p} />}
               {safeHttpUrl(p.mapsUrl) && (
                 <a href={safeHttpUrl(p.mapsUrl)} target="_blank" rel="noopener noreferrer">
                   Open in Google Maps ↗

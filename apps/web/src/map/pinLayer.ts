@@ -4,6 +4,7 @@ import Supercluster, { type ClusterProperties } from 'supercluster';
 import type { Place } from '@detour/shared';
 import { iconSvg } from '../lib/icons';
 import { markup } from './dom';
+import { pinShape } from '../lib/lists';
 import type { PinState } from '../state/selectors';
 
 export interface PinItem {
@@ -90,7 +91,8 @@ export class PinLayer {
       return { html: `<div class="pin ic ${cls}${hot}">${iconSvg(place.category, 13)}</div>`, size: 24, z };
     }
     const must = state === 'must';
-    return { html: `<div class="pin dot ${cls}${hot}">${must ? '★' : ''}</div>`, size: must ? 20 : 14, z };
+    const shape = pinShape(place);
+    return { html: `<div class="pin dot ${cls}${shape ? ` ${shape}` : ''}${hot}">${must ? '★' : ''}</div>`, size: must ? 20 : 14, z };
   }
 
   private render = (): void => {

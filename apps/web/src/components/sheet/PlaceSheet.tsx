@@ -5,6 +5,10 @@ import { CategoryIcon } from '../CategoryIcon';
 import { dayColour } from '../../lib/constants';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { useLookupsAllowed } from '../../services/lookupGate';
+import { creditLine } from '../../services/photos';
+import { useStore } from '../../state/store';
+import { ListBadges, PlaceNote } from '../ListsFilter';
+import { AerialPin, photoClass, photoImgStyle } from '../PhotoBits';
 import { resolvePhotos, type PhotoInfo } from '../../services/places';
 import type { Fits } from '../../screens/discover/fits';
 import { legText, type LegInfo } from '../../screens/discover/legs';
@@ -37,7 +41,8 @@ function Gallery({ data }: { data: SheetData }) {
   const [failed, setFailed] = useState<Set<string>>(new Set());
   // a saved place's photos are a lookup too: not while lookups are off
   const lookups = useLookupsAllowed();
-  const blocked = data.saved && !lookups;
+  const aerialOn = useStore((st) => st.aerialViews);
+  const blocked = data.saved && !lookups && !aerialOn;
   useEffect(() => {
     let live = true;
     setPhotos([]);
@@ -48,17 +53,24 @@ function Gallery({ data }: { data: SheetData }) {
     return () => {
       live = false;
     };
-  }, [data.id, blocked]);
+  }, [data.id, blocked, aerialOn]);
   const ok = photos.filter((p) => !failed.has(p.url) && safeHttpUrl(p.url));
   const hero = ok[Math.min(active, ok.length - 1)];
   const others = ok.map((p, i) => ({ p, i })).filter((x) => x.p !== hero);
-  const tiles = others.slice(0, 3);
-  const more = others.length - tiles.length;
+  // real photos first; photos taken near the place are listed apart, under their own subheading (never mixed silently)
+  const realOthers = others.filter((x) => !x.p.kind);
+  const nearOthers = others.filter((x) => x.p.kind === 'nearby');
+  const tiles = realOthers.slice(0, 3);
+  const nearTiles = nearOthers.slice(0, 3);
+  const more = realOthers.length - tiles.length;
   const bad = (url: string): void => setFailed((s) => new Set(s).add(url));
   return (
     <>
       <div className="ph hero" data-testid="sheet-hero" data-photo={hero ? 'yes' : 'no'}>
-        {hero ? <img src={safeHttpUrl(hero.url)} alt="" draggable={false} onError={() => bad(hero.url)} /> : <CategoryIcon category={data.category} size={26} />}
+        {hero ? <img className={photoClass(hero)} src={safeHttpUrl(hero.url)} alt="" draggable={false} style={photoImgStyle(hero)} onError={() => bad(hero.url)} /> : <CategoryIcon category={data.category} size={26} />}
+        {hero && <AerialPin meta={hero} />}
+        {hero?.kind === 'nearby' && <span className="plab" data-testid="photo-label">Photo taken near this place</span>}
+        {hero?.kind === 'aerial' && <span className="plab" data-testid="photo-label">Aerial view</span>}
         {hero?.google && (
           <span className="credit" data-testid="google-photo-credit">
             Photo:{' '}
@@ -80,9 +92,9 @@ function Gallery({ data }: { data: SheetData }) {
             · Google
           </span>
         )}
-        {safeHttpUrl(hero?.credit) && (
-          <a className="credit" href={safeHttpUrl(hero?.credit)} target="_blank" rel="noopener noreferrer">
-            Photo: Wikimedia Commons
+        {!hero?.google && hero && (safeHttpUrl(hero.credit) || hero.author || hero.kind) && (
+          <a className="credit" href={safeHttpUrl(hero.credit) ?? undefined} target="_blank" rel="noopener noreferrer">
+            {hero.kind === 'aerial' ? 'Imagery' : 'Photo'}: {hero.source || hero.author ? creditLine(hero) : 'Wikimedia Commons'}
           </a>
         )}
       </div>
@@ -96,6 +108,18 @@ function Gallery({ data }: { data: SheetData }) {
               </button>
             ))}
           </div>
+        )}
+        {nearTiles.length > 0 && (
+          <>
+            <div className="nbyh" data-testid="nearby-heading">Nearby</div>
+            <div className="gal" style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+              {nearTiles.map(({ p, i }) => (
+                <button type="button" key={p.url} className="ph th" style={{ flex: 1, height: 54 }} aria-label={`Show nearby photo ${i + 1}`} title="Photo taken near this place" onClick={() => setActive(ok.indexOf(p))}>
+                  <img src={safeHttpUrl(p.url)} alt="" draggable={false} onError={() => bad(p.url)} />
+                </button>
+              ))}
+            </div>
+          </>
         )}
       </div>
     </>
@@ -199,6 +223,8 @@ export function PlaceSheet(p: SheetProps) {
               {d.indoor && <span className="tag">Indoor</span>}
               {d.mustSee && <span className="tag x">Must-see</span>}
             </div>
+            <ListBadges place={d} max={6} />
+            <PlaceNote note={d.note} />
             {d.saved && (
               <div className="chips" style={{ padding: '6px 0 0' }}>
                 <button type="button" className={`chip ${d.mustSee ? 'on' : ''}`} aria-pressed={d.mustSee} onClick={p.onMust}>

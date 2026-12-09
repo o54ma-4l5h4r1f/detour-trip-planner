@@ -44,3 +44,22 @@ export function writeLookupFlags(f: Pick<LookupFlags, 'on' | 'ack'>): void {
     /* storage unavailable: the choice lasts until reload */
   }
 }
+
+const AERIAL_KEY = 'detour:aerial';
+
+/** "Use aerial views when no photo is found" (default on): a map-tile picture of the spot, session only. */
+export function readAerial(): boolean {
+  try {
+    return sessionStorage.getItem(AERIAL_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function writeAerial(on: boolean): void {
+  try {
+    sessionStorage.setItem(AERIAL_KEY, on ? 'on' : 'off');
+  } catch {
+    /* the choice lasts until reload */
+  }
+}

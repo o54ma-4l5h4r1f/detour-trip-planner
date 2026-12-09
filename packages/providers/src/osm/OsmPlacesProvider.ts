@@ -11,6 +11,7 @@ import {
   elementCoords,
   foldText,
   MATCH_MIN_NAME,
+  MATCH_MIN_SCORE,
   nameSimilarity,
   nameVariants,
   pickBest,
@@ -322,11 +323,13 @@ export class OsmPlacesProvider implements PlacesProvider {
 
   // ───────────── name-only (Nominatim) ─────────────
 
-  private async nominatimSearch(q: string): Promise<NominatimHit[]> {
+  private async nominatimSearch(q: string, countryCodes: readonly string[] = [], limit = 3): Promise<NominatimHit[]> {
+    const cc = countryCodes.filter((c) => /^[A-Za-z]{2}$/.test(c)).map((c) => c.toLowerCase()).slice(0, 8);
     const url =
-      'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&limit=3&accept-language=en&q=' +
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&limit=${limit}&accept-language=en${cc.length > 0 ? `&countrycodes=${cc.join(',')}` : ''}&q=` +
       encodeURIComponent(q);
-    return cached(this.cache, `osm:nom:${fnv1a(q).toString(16)}:${q.length}`, 30 * DAY, () =>
+    const ck = `${q}|${cc.join(',')}|${limit}`;
+    return cached(this.cache, `osm:nom:${fnv1a(ck).toString(16)}:${ck.length}`, 30 * DAY, () =>
       throttled(async () => {
         const headers: Record<string, string> = { Accept: 'application/json' };
         if (this.opts.nominatimUserAgent) headers['User-Agent'] = this.opts.nominatimUserAgent;
@@ -347,31 +350,61 @@ export class OsmPlacesProvider implements PlacesProvider {
     );
   }
 
+  /** Confidence of a Nominatim hit for the wanted name (0 = not this place). */
+  private scoreHit(hit: NominatimHit, variants: string[], firstTokens: string[], min: number): number {
+    if (!hit.lat || !hit.lon) return 0;
+    const names = [hit.name, ...Object.values(hit.namedetails ?? {})].filter((s): s is string => !!s);
+    let sim = 0;
+    for (const v of variants) for (const n of names) sim = Math.max(sim, nameSimilarity(v, n));
+    // all words of the wanted name appear in the full display name -> weaker but real evidence
+    const disp = new Set(foldText(hit.display_name ?? '').split(' '));
+    if (firstTokens.length > 0 && firstTokens.every((w) => disp.has(w))) sim = Math.max(sim, 0.6);
+    if (sim < min) return 0;
+    return 0.75 * sim + 0.25 * Math.min(1, (hit.importance ?? 0) / 0.5);
+  }
+
   private async geocodeByName(ref: PlaceRef, name: string): Promise<PlaceDetails> {
     const parts = name.split(',').map((s) => s.trim()).filter(Boolean);
     const tries = [name];
     if (parts.length > 2 && parts[0] && parts[parts.length - 1]) tries.push(`${parts[0]}, ${parts[parts.length - 1]}`);
     const variants = nameVariants(name);
     const firstTokens = foldText(variants[variants.length - 1] ?? name).split(' ').filter(Boolean);
+    const biased = ref.bias?.countryCodes ?? [];
 
-    for (const q of tries) {
-      const hits = await this.nominatimSearch(q);
-      let best: { hit: NominatimHit; conf: number } | null = null;
-      for (const hit of hits) {
-        if (!hit.lat || !hit.lon) continue;
-        const names = [hit.name, ...Object.values(hit.namedetails ?? {})].filter((s): s is string => !!s);
-        let sim = 0;
-        for (const v of variants) for (const n of names) sim = Math.max(sim, nameSimilarity(v, n));
-        // all words of the wanted name appear in the full display name -> weaker but real evidence
-        const disp = new Set(foldText(hit.display_name ?? '').split(' '));
-        if (firstTokens.length > 0 && firstTokens.every((w) => disp.has(w))) sim = Math.max(sim, 0.6);
-        if (sim < MATCH_MIN_NAME) continue;
-        const conf = 0.75 * sim + 0.25 * Math.min(1, (hit.importance ?? 0) / 0.5);
-        if (!best || conf > best.conf) best = { hit, conf };
+    // 1. inside the countries the user already has places in (a confident hit ends it), 2. worldwide
+    for (const cc of biased.length > 0 ? [biased, []] : [[]]) {
+      for (const q of tries) {
+        const hits = await this.nominatimSearch(q, cc);
+        let best: { hit: NominatimHit; conf: number } | null = null;
+        for (const hit of hits) {
+          const conf = this.scoreHit(hit, variants, firstTokens, MATCH_MIN_NAME);
+          if (conf > 0 && (!best || conf > best.conf)) best = { hit, conf };
+        }
+        if (best && (cc.length === 0 || best.conf >= MATCH_MIN_SCORE)) return this.fromNominatim(best.hit, best.conf, ref, name);
       }
-      if (best) return this.fromNominatim(best.hit, best.conf, ref, name);
     }
     return this.unmatched(ref, name, 0);
+  }
+
+  /** The best few Nominatim hits for a name (biased countries first, then worldwide), for the "Review" pick. Nothing is applied. */
+  async nameCandidates(ref: PlaceRef, limit = 5): Promise<PlaceDetails[]> {
+    const name = ref.name?.trim() ?? '';
+    if (!name) return [];
+    const variants = nameVariants(name);
+    const firstTokens = foldText(variants[variants.length - 1] ?? name).split(' ').filter(Boolean);
+    const seen = new Set<string>();
+    const out: PlaceDetails[] = [];
+    const biased = ref.bias?.countryCodes ?? [];
+    for (const cc of biased.length > 0 ? [biased, []] : [[]]) {
+      for (const hit of await this.nominatimSearch(name, cc, limit)) {
+        const conf = this.scoreHit(hit, variants, firstTokens, 0.3);
+        const key = `${hit.osm_type}/${hit.osm_id}`;
+        if (conf <= 0 || seen.has(key)) continue;
+        seen.add(key);
+        out.push(this.fromNominatim(hit, conf, ref, name));
+      }
+    }
+    return out.sort((a, b) => (b.matchConfidence ?? 0) - (a.matchConfidence ?? 0)).slice(0, limit);
   }
 
   private fromNominatim(h: NominatimHit, conf: number, ref: PlaceRef, name: string): PlaceDetails {

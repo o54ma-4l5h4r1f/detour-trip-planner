@@ -1,6 +1,7 @@
 import { CATEGORIES, CATEGORY_LABEL, type Category, type Place } from '@detour/shared';
 import { regionName } from '../lib/regions';
 import { safeHttpUrl } from '../lib/safeUrl';
+import { listGlyph, listGroup } from '../lib/lists';
 
 export interface PopupHandlers {
   onMustSee(id: string): void;
@@ -33,6 +34,14 @@ export function buildPopup(p: Place, isStay: boolean, h: PopupHandlers): HTMLEle
     ps.append(p.address);
   }
   root.appendChild(ps);
+  const groups = [...new Set((p.lists ?? []).map(listGroup))];
+  if (groups.length > 0) {
+    const lb = el('div', 'ps');
+    lb.dir = 'auto';
+    lb.textContent = groups.map((g) => `${listGlyph(g)} ${g}`).join(' · ');
+    root.appendChild(lb);
+  }
+  if (p.note) root.appendChild(Object.assign(el('div', 'pnote', p.note), { dir: 'auto' }));
 
   const acts = el('div', 'acts');
   const sel = el('select');

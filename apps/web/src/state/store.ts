@@ -4,7 +4,8 @@ import { clearHistory, recordAction, touchPlace } from './history';
 import type { ImportStats } from '../lib/importer';
 import { reduceEnrichment, unlocatePlace, type EnrichBatch, type EnrichMap } from '../lib/enrichMerge';
 import { engineReady, getEngine, whenEngine } from './engine';
-import { readLookupFlags, writeLookupFlags, type LookupFlags } from './lookupFlags';
+import { mergePlaces } from '../lib/lists';
+import { readAerial, readLookupFlags, writeAerial, writeLookupFlags, type LookupFlags } from './lookupFlags';
 import { cityKey, placeCity, selectScope } from './selectors';
 import { DEFAULT_FILTERS, type DiscoverFilters } from '../screens/discover/filters';
 import {
@@ -49,6 +50,8 @@ export interface PersistedState extends TripFields {
   cities: Record<string, boolean>;
   /** Selected type filter; empty = all types. */
   cats: Partial<Record<Category, boolean>>;
+  /** Selected Google Maps lists (chip name -> true); empty = all lists. */
+  lists: Record<string, boolean>;
   stayCandidates: StayCandidate[];
   /** Background enrichment progress per place id (services/enrich.ts); survives a reload. */
   enrich: EnrichMap;
@@ -62,7 +65,7 @@ export interface PersistedState extends TripFields {
 /** What a restored trip (file or share link) sets; everything else starts empty. */
 export type TripSnapshot = Pick<
   PersistedState,
-  | 'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'stayCandidates' | 'enrich'
+  | 'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'lists' | 'stayCandidates' | 'enrich'
   | 'stays' | 'settings' | 'assignments' | 'leftover' | 'dwellOverrides' | 'manualEdits'
 >;
 
@@ -82,6 +85,8 @@ export interface UiState {
   discoverSel: string | null;
   /** Online place lookups: the user's switch and the one-time notice (session flags, not part of the trip). */
   lookups: LookupFlags;
+  /** "Use aerial views when no photo is found" (Trip menu; session flag). */
+  aerialViews: boolean;
   /** The trip could not be kept in sessionStorage (too large): shown as a note, save to a file instead. */
   persistFailed: boolean;
 }
@@ -94,6 +99,13 @@ export interface Actions extends TripActions {
   setCountryCities(cc: string, on: boolean): void;
   toggleCategory(c: Category): void;
   clearCategories(): void;
+  toggleList(name: string): void;
+  clearLists(): void;
+  /**
+   * Import more files into the session (`add`) or start over with them (`replace`, same as loadImport). Added places
+   * are merged by cid / ftid / name + position, their lists united; the current selections stay.
+   */
+  mergeImport(places: Place[], unresolved: Place[], stats: ImportStats, mode: 'add' | 'replace'): void;
   setQuery(q: string): void;
   toggleMustSee(id: string): void;
   setCategory(id: string, c: Category): void;
@@ -117,6 +129,7 @@ export interface Actions extends TripActions {
   unlocate(id: string): void;
   /** The "Look up place details online" switch. */
   setLookups(on: boolean): void;
+  setAerialViews(on: boolean): void;
   /** The one-time notice in Explore was answered (`off` also switches lookups off). */
   answerLookupsNotice(off: boolean): void;
   setPersistFailed(v: boolean): void;
@@ -134,7 +147,7 @@ export const initialTheme = (): Theme =>
 
 const emptyData = (): Pick<
   PersistedState,
-  'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'stayCandidates' | 'discover' | 'enrich'
+  'places' | 'unresolved' | 'importStats' | 'countries' | 'cities' | 'cats' | 'lists' | 'stayCandidates' | 'discover' | 'enrich'
 > => ({
   places: [],
   unresolved: [],
@@ -142,6 +155,7 @@ const emptyData = (): Pick<
   countries: {},
   cities: {},
   cats: {},
+  lists: {},
   stayCandidates: [],
   enrich: {},
   discover: { ...DEFAULT_FILTERS },
@@ -164,7 +178,12 @@ export const useStore = create<State>()((set, get) => ({
   focusPlace: null,
   discoverSel: null,
   lookups: readLookupFlags(),
+  aerialViews: readAerial(),
   persistFailed: false,
+  setAerialViews: (on) => {
+    writeAerial(on);
+    set({ aerialViews: on });
+  },
 
   setLookups: (on) => {
     const l = { ...get().lookups, on, ack: true };
@@ -185,6 +204,21 @@ export const useStore = create<State>()((set, get) => ({
     set({ ...emptyData(), ...emptyTrip(), places, unresolved, importStats, step: 'import', q: '' });
   },
 
+  mergeImport: (places, unresolved, stats, mode) => {
+    if (mode === 'replace' || get().places.length + get().unresolved.length === 0) {
+      get().loadImport(places, unresolved, stats);
+      return;
+    }
+    const m = mergePlaces([...get().places, ...get().unresolved], [...places, ...unresolved]);
+    const cur = get().importStats;
+    // keep what is already located: a place the merge sees as new stays new; ids of existing places never change
+    const total = (cur?.total ?? 0) + stats.total;
+    set({
+      places: m.places,
+      unresolved: m.unresolved,
+      importStats: { total, withCoords: m.places.length, recoveredFromUrl: (cur?.recoveredFromUrl ?? 0) + stats.recoveredFromUrl, unresolved: m.unresolved.length, duplicatesRemoved: (cur?.duplicatesRemoved ?? 0) + m.duplicates, missingCountry: m.places.filter((p) => !p.countryCode).length, skipped: (cur?.skipped ?? 0) + stats.skipped },
+    });
+  },
   toggleCountry: (cc) => {
     const on = !get().countries[cc];
     const cities = { ...get().cities };
@@ -204,6 +238,8 @@ export const useStore = create<State>()((set, get) => ({
   },
   toggleCategory: (c) => set({ cats: { ...get().cats, [c]: !get().cats[c] } }),
   clearCategories: () => set({ cats: {} }),
+  toggleList: (name) => set({ lists: { ...get().lists, [name]: !get().lists[name] } }),
+  clearLists: () => set({ lists: {} }),
   setQuery: (q) => set({ q }),
 
   toggleMustSee: (id) => {
