@@ -1,4 +1,4 @@
-import { fmtTime, stayNodeId } from '@detour/shared';
+import { fmtClock, fmtTime, stayNodeId } from '@detour/shared';
 import type { Day, LatLng, Mode, Place, Stay, StopWarning } from '@detour/shared';
 
 export type Crossing = 'border' | 'city' | null;
@@ -204,7 +204,7 @@ export function dayView(day: Day, lookup: NodeLookup): DayView {
         meal: m.kind,
         name: m.kind === 'lunch' ? 'Lunch break' : 'Dinner',
         time: m.start,
-        timeText: fmtTime(m.start),
+        timeText: fmtClock(m.start),
         durationMin: m.durationMin,
       }));
   const legItem = (l: Day['legBack'], back: boolean): LegItem => {
@@ -229,7 +229,7 @@ export function dayView(day: Day, lookup: NodeLookup): DayView {
   };
 
   const items: TimelineItem[] = [
-    { kind: 'start', time: day.leave, timeText: fmtTime(day.leave), stayId: day.startStayId, name: startStay?.name ?? '' },
+    { kind: 'start', time: day.leave, timeText: fmtClock(day.leave), stayId: day.startStayId, name: startStay?.name ?? '' },
     ...mealsAfter(-1),
   ];
   day.stops.forEach((s, i) => {
@@ -241,7 +241,7 @@ export function dayView(day: Day, lookup: NodeLookup): DayView {
       index: i,
       name: info(s.placeId)?.name ?? s.placeId,
       arrive: s.arrive,
-      arriveText: fmtTime(s.arrive),
+      arriveText: fmtClock(s.arrive),
       depart: s.depart,
       dwellMin: s.dwellMin,
       dwellText: fmtDur(s.dwellMin),
@@ -253,7 +253,7 @@ export function dayView(day: Day, lookup: NodeLookup): DayView {
   items.push({
     kind: 'end',
     time: day.back,
-    timeText: fmtTime(day.back),
+    timeText: fmtClock(day.back),
     stayId: day.endStayId,
     name: endStay?.name ?? '',
     moved,
@@ -272,7 +272,7 @@ export function dayView(day: Day, lookup: NodeLookup): DayView {
     walkText: day.walkSec > 0 ? fmtDur(Math.round(day.walkSec / 60)) : '',
     driveText: day.driveSec > 0 ? fmtDur(Math.round(day.driveSec / 60)) : '',
     lateMin: day.lateMin,
-    leaveText: fmtTime(day.leave),
-    backText: fmtTime(day.back),
+    leaveText: fmtClock(day.leave),
+    backText: fmtClock(day.back),
   };
 }

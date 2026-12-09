@@ -123,7 +123,7 @@ describe('queue priorities', () => {
     expect(prov.calls.flat().map((r) => r.name)).toEqual(['Test b']);
   });
 
-  it('name-only places are resolved and placed; city names for the others only when nothing else is left', async () => {
+  it('name-only places are looked up only when the user asks; city names only inside the selection (and for places found)', async () => {
     const u = place('ftid:1', 0, { coords: null, coordsSource: 'none', countryCode: undefined, city: undefined, name: 'Invented Cafe' });
     const host = mkHost({
       places: [place('a', 10), place('o', 12, { countryCode: 'BB', city: 'Area 1' })],
@@ -133,15 +133,37 @@ describe('queue priorities', () => {
     prov.byName['Invented Cafe'] = det({ coords: { lat: 10.001, lng: 20.001 }, countryCode: 'AA', matchConfidence: 0.8 });
     e = new Enricher(host, prov, geo, FAST);
     e.start();
-    await until(() => host.get().places.some((p) => p.id === 'ftid:1') && host.get().enrich.o?.city === 'done');
+    await until(() => host.get().enrich.a?.details === 'done');
+    await new Promise((r) => setTimeout(r, 60));
+    // nothing asked for: the name-only place was not sent anywhere
+    expect(prov.calls.flat().map((r) => r.name)).not.toContain('Invented Cafe');
+    expect(host.get().unresolved).toHaveLength(1);
+    e.requestResolve(['ftid:1']);
+    await until(() => host.get().places.some((p) => p.id === 'ftid:1') && host.get().enrich['ftid:1']?.city === 'done');
     const found = host.get().places.find((p) => p.id === 'ftid:1')!;
     expect(found.coordsSource).toBe('lookup');
     expect(host.get().unresolved).toHaveLength(0);
-    // the located place also had its city looked up; 'o' (not selected) came last
-    const order = geo.calls.flat();
-    expect(order.indexOf('ftid:1')).toBeLessThan(order.indexOf('o'));
-    expect(host.get().places.find((p) => p.id === 'o')?.city).toBe('Newtown');
+    // 'o' is outside the selected country: never reverse-geocoded, never sent to Overpass
+    expect(geo.calls.flat()).not.toContain('o');
+    expect(prov.calls.flat().map((r) => r.name)).not.toContain('Test o');
+    expect(host.get().enrich.o).toBeUndefined();
     expect(progressOf(host.get())).toMatchObject({ nameFound: 1, nameTotal: 1 });
+  });
+
+  it('switched off: no request of any kind; switched on again it carries on', async () => {
+    const host = mkHost({ places: [place('a', 10)], unresolved: [place('n', 0, { coords: null, coordsSource: 'none', name: 'Invented Bar' })] });
+    const prov = new FakeProvider();
+    e = new Enricher(host, prov, geo, FAST);
+    e.setEnabled(false);
+    e.start();
+    e.requestResolve();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(prov.calls).toHaveLength(0);
+    expect(geo.calls).toHaveLength(0);
+    expect(e.getStatus().disabled).toBe(true);
+    e.setEnabled(true);
+    await until(() => host.get().enrich.a?.details === 'done');
+    expect(prov.calls.flat().map((r) => r.name)).toContain('Invented Bar'); // asked for while off: sent only now
   });
 });
 

@@ -5,7 +5,7 @@ import { useStore } from '../../state/store';
 import { selectDayViews } from '../../state/tripSelectors';
 import { PlanTabs } from './PlanTabs';
 import { StopRow } from './StopRow';
-import { usePlan, useRoving } from './PlanContext';
+import { refocus, usePlan, useRoving } from './PlanContext';
 import { overviewDay, overviewStats, planHeading, stopHasWarning, unfitNote } from './model';
 import { useTripWeather } from './useTripWeather';
 import { Wx } from './shared';
@@ -31,11 +31,19 @@ function Footer() {
             setAsk(false);
             replanNow();
             announce('Plan re-made automatically');
+            refocus('[data-act="replan"]');
           }}
         >
           Re-plan
         </button>
-        <button type="button" className="btn ghost" onClick={() => setAsk(false)}>
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => {
+            setAsk(false);
+            refocus('[data-act="replan"]');
+          }}
+        >
           Cancel
         </button>
       </div>
@@ -49,6 +57,7 @@ function Footer() {
       <button
         type="button"
         className="btn"
+        data-act="replan"
         onClick={() => {
           if (manual) setAsk(true);
           else {

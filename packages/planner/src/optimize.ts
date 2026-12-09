@@ -425,7 +425,7 @@ export function plan(input: PlanInput): PlanResult {
       const seq: number[] = [];
       for (const id of prev[d]!.placeIds) {
         const p = ctx.placeIdx.get(id);
-        if (p === undefined || pl.placed[p] || !ctx.reachable[p]) continue;
+        if (p === undefined || pl.placed[p]) continue;
         pl.placed[p] = 1;
         seq.push(p);
       }

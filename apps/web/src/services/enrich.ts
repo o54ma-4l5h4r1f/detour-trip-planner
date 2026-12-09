@@ -8,6 +8,9 @@
  *   resolved  - name-only places, a few at a time (Nominatim search through the shared 1 req/s queue)
  *   city      - reverse geocoding (same shared queue). It yields to `resolved`, and non-selected places are
  *               only looked up once nothing else has work ("idle").
+ * Privacy: nothing is looked up before a country is selected; `details` and `city` only cover places inside the selected
+ * countries/cities (plus places located by name on request); `resolved` only works on places the user asked for
+ * (`requestResolve`); and `setEnabled(false)` (the user's switch, or ?enrich=off) stops every request.
  * Priority inside a track: places of the selected scope nearest to the first stay (or the scope's centre).
  * Failure: exponential back-off per track, hard cap `maxRetries` consecutive failures, then the track stops
  * until `retryNow()`. The tab being hidden for `hiddenStopMs` aborts all work until it is visible again.
@@ -81,6 +84,8 @@ export interface RuntimeStatus {
   paused: boolean;
   /** Hidden-tab stop is active. */
   hidden: boolean;
+  /** Lookups are switched off (the user's choice or the link): no request is made. */
+  disabled: boolean;
   tracks: Record<Track, TrackState>;
   /** Some track has failed at least once in a row (service busy). */
   failing: boolean;
@@ -113,7 +118,7 @@ export interface Progress {
 
 export function progressOf(s: Pick<EnrichSnapshot, 'places' | 'unresolved' | 'enrich' | 'countries' | 'cities'>): Progress {
   const scope = s.places.filter((p) => p.coords && inScope(s, p));
-  const found = s.places.filter((p) => p.coordsSource === 'lookup').length;
+  const found = s.places.filter((p) => p.coordsSource === 'lookup' && p.source !== 'discover').length;
   const cityRows = s.places.filter((p) => s.enrich[p.id]?.city);
   return {
     scope: scope.length,
@@ -143,6 +148,9 @@ export class Enricher {
   private stopped = false;
   private paused = false;
   private hidden = false;
+  private enabled = true;
+  /** Name-only places the user asked to locate (by id). */
+  private wanted = new Set<string>();
   private hiddenTimer: ReturnType<typeof setTimeout> | undefined;
   private wake: Record<Track, (() => void) | null> = { details: null, resolved: null, city: null };
   private fails: Record<Track, number> = { details: 0, resolved: 0, city: 0 };
@@ -183,8 +191,26 @@ export class Enricher {
     for (const t of TRACKS) void this.loop(t);
   }
 
+  /** The user's switch: when off nothing is requested and what is in flight is aborted. */
+  setEnabled(on: boolean): void {
+    if (on === this.enabled) return;
+    this.enabled = on;
+    if (!on) this.abortInflight();
+    this.notify();
+    if (on) this.poke();
+  }
+
+  /** "Find these on the map": look up the given name-only places (all of them when no ids are given). */
+  requestResolve(ids?: readonly string[]): void {
+    const s = this.host.get();
+    for (const p of s.unresolved) if (!ids || ids.includes(p.id)) this.wanted.add(p.id);
+    for (const t of TRACKS) if (this.state[t] === 'stopped') this.wake[t]?.();
+    this.poke();
+  }
+
   /** Abort everything in flight and end the loops (new import, start over). */
   stop(): void {
+    this.wanted.clear();
     this.stopped = true;
     this.started = false;
     this.ctrl.abort();
@@ -251,7 +277,7 @@ export class Enricher {
   /** What each track would still do for the current state (counts of places). */
   pending(): Record<Track, number> {
     const s = this.host.get();
-    return { details: this.nextDetails(s).length, resolved: this.nextResolve(s).length, city: this.nextCity(s, true).length };
+    return { details: this.nextDetails(s).length, resolved: this.nextResolve(s).length, city: this.nextCity(s).length };
   }
 
   // ───────────── queue ─────────────
@@ -272,7 +298,8 @@ export class Enricher {
   }
 
   private nextDetails(s: EnrichSnapshot): Place[] {
-    const scope = s.places.filter((p) => p.coords && inScope(s, p));
+    // places the user added from Discover already carry their provider details: nothing to ask again
+    const scope = s.places.filter((p) => p.coords && inScope(s, p) && p.source !== 'discover');
     return this.byDistance(
       s,
       scope.filter((p) => !DONE(s.enrich[p.id]?.details)),
@@ -304,17 +331,18 @@ export class Enricher {
   }
 
   private nextResolve(s: EnrichSnapshot): Place[] {
-    // saved-by-name places of a selected country first, then the rest in file order
-    const todo = s.unresolved.filter((p) => !DONE(s.enrich[p.id]?.resolved));
+    // only what the user asked for; places of a selected country first, then the rest in file order
+    const todo = s.unresolved.filter((p) => this.wanted.has(p.id) && !DONE(s.enrich[p.id]?.resolved));
     const sel = (p: Place): number => (p.countryCode && s.countries[p.countryCode] ? 0 : 1);
     return [...todo].sort((a, b) => sel(a) - sel(b));
   }
 
-  private nextCity(s: EnrichSnapshot, includeOthers: boolean): Place[] {
-    const todo = s.places.filter((p) => needsCity(p) && !DONE(s.enrich[p.id]?.city));
+  /** City names only for places inside the selection and for places found by name on request: never the whole import. */
+  private nextCity(s: EnrichSnapshot): Place[] {
+    const todo = s.places.filter((p) => p.source !== 'discover' && needsCity(p) && !DONE(s.enrich[p.id]?.city));
     const scope = s.places.filter((p) => p.coords && inScope(s, p));
     const rank = (p: Place): number => (p.coordsSource === 'lookup' ? 0 : inScope(s, p) ? 1 : 2);
-    const picked = todo.filter((p) => rank(p) < 2 || includeOthers);
+    const picked = todo.filter((p) => rank(p) < 2);
     return [...picked].sort((a, b) => rank(a) - rank(b) || this.dist(s, scope, a) - this.dist(s, scope, b));
   }
   private dist(s: EnrichSnapshot, scope: Place[], p: Place): number {
@@ -325,7 +353,7 @@ export class Enricher {
   // ───────────── loop ─────────────
 
   private blocked(): boolean {
-    return this.paused || this.hidden;
+    return this.paused || this.hidden || !this.enabled;
   }
 
   private abortInflight(): void {
@@ -449,9 +477,7 @@ export class Enricher {
     if (t === 'resolved') return this.nextResolve(s).slice(0, this.cfg.resolveBatch);
     // reverse geocoding shares Nominatim's single request slot with the name lookups: they go first
     if (this.nextResolve(s).length > 0 && this.state.resolved !== 'stopped' && this.state.resolved !== 'backoff') return [];
-    const detailsBlocked = this.state.details === 'backoff' || this.state.details === 'stopped';
-    const idle = (detailsBlocked || this.nextDetails(s).length === 0) && this.nextResolve(s).length === 0;
-    return this.nextCity(s, idle).slice(0, this.cfg.cityBatch);
+    return this.nextCity(s).slice(0, this.cfg.cityBatch);
   }
 
   private async run(t: Track, batch: Place[], signal: AbortSignal): Promise<void> {
@@ -505,6 +531,7 @@ export class Enricher {
     return {
       paused: this.paused,
       hidden: this.hidden,
+      disabled: !this.enabled,
       tracks: { ...this.state },
       failing: this.anyFailing(),
       retryAt: this.retryAt,

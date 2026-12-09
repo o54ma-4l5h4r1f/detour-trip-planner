@@ -4,6 +4,7 @@ import { stayNodeId, type Leg, type LatLng, type Place, type PlanResult, type Se
 import type { RouteGeometryStore } from '../engine';
 import { dayColour } from '../lib/constants';
 import { iconSvg } from '../lib/icons';
+import { markup } from './dom';
 import type { PinMode } from '../state/store';
 import type { PlanView } from '../state/tripSlice';
 import { cssVar } from './createMap';
@@ -25,7 +26,7 @@ export interface PlanLayerHandlers {
 
 type Pt = [number, number];
 
-const divIcon = (html: string, size: number): L.DivIcon =>
+const divIcon = (html: string | HTMLElement, size: number): L.DivIcon =>
   L.divIcon({ className: '', html, iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2] });
 
 /** Distance covered by walking `min` minutes at the prototype's pace (4.8 km/h, 1.3 detour factor), in metres. */
@@ -185,9 +186,9 @@ export class PlanLayer {
     const d = this.data;
     if (!d) return;
     const byId = new Map(d.places.map((p) => [p.id, p]));
-    const put = (p: Place, html: string, size: number, z: number): void => {
+    const put = (p: Place, html: string | HTMLElement, size: number, z: number): void => {
       if (!p.coords) return;
-      const m = L.marker([p.coords.lat, p.coords.lng], { icon: divIcon(html, size), zIndexOffset: z, keyboard: true, title: p.name });
+      const m = L.marker([p.coords.lat, p.coords.lng], { icon: divIcon(html, size), zIndexOffset: z, keyboard: false, title: p.name });
       m.on('click', () => this.handlers.onPlace(p));
       m.addTo(this.pins);
       this.markers.set(p.id, m);
@@ -199,7 +200,14 @@ export class PlanLayer {
         const p = byId.get(id);
         if (!p) return;
         const inner = d.pinMode === 'icons' ? iconSvg(p.category, 14) : String(i + 1);
-        put(p, `<div class="pin num ${p.mustSee ? 'must' : ''} ${dim ? 'fade' : ''}" style="background:${col};color:${col}"><span style="color:#fff;display:grid">${inner}</span></div>`, 26, dim ? 0 : 600);
+        const pin = markup(`<div class="pin num ${p.mustSee ? 'must' : ''} ${dim ? 'fade' : ''}"><span>${inner}</span></div>`, (r) => {
+          r.style.background = col;
+          r.style.color = col;
+          const s = r.firstElementChild as HTMLElement;
+          s.style.color = '#fff';
+          s.style.display = 'grid';
+        });
+        put(p, pin, 26, dim ? 0 : 600);
       });
     });
     for (const id of d.plan.leftover) {

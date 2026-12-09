@@ -449,6 +449,34 @@ test.describe('discover (mocked network)', () => {
     expect(end.later).toEqual(before.later);
   });
 
+  test('a place added under an active type filter stays in Later through setup changes; only Re-plan schedules it', async ({ page }) => {
+    await mockNetwork(page);
+    await upload(page, SYNTH);
+    await page.locator('.crow').filter({ hasText: /Türkiye|Turkey/ }).first().click();
+    await page.getByRole('group', { name: 'Type' }).getByRole('button', { name: /^Food/ }).click(); // Explore filter: food only
+    await page.locator('.steps button', { hasText: 'Discover' }).click();
+    await loaded(page);
+    await row(page, 'Harbor Light Tower').locator('.add').click(); // an attraction: not 'food'
+    await expect(row(page, 'Harbor Light Tower').locator('.add')).toHaveText('Added ✓');
+    expect((await planState(page)).later).toContain('Harbor Light Tower');
+
+    // setup changes and a trip through Explore keep it in Later (held)
+    await toStep(page, 'Trip setup');
+    await page.getByRole('button', { name: /^Packed/ }).click().catch(() => undefined);
+    await toStep(page, 'Explore');
+    await toStep(page, 'Plan');
+    await expect(page.getByTestId('leftover')).toContainText('Harbor Light Tower');
+    await page.waitForTimeout(700); // persistence is debounced
+    const held = await page.evaluate(() => JSON.parse(sessionStorage.getItem('detour:state:v1')!).ui.hold as string[]);
+    expect(held.length).toBe(1);
+
+    // the explicit Re-plan releases the hold (it may then be scheduled)
+    await page.getByRole('button', { name: 'Re-plan automatically' }).click();
+    await page.waitForTimeout(600);
+    const after = await page.evaluate(() => JSON.parse(sessionStorage.getItem('detour:state:v1')!).ui.hold as string[]);
+    expect(after).toEqual([]);
+  });
+
   test('the prototype and the app side by side', async ({ page, browser }) => {
     await mockNetwork(page);
     await toDiscover(page);
@@ -460,7 +488,20 @@ test.describe('discover (mocked network)', () => {
     await page.screenshot({ path: `${SHOTS}/cmp-app-sheet-bottom-1440.png`, clip: { x: 1040, y: 60, width: 400, height: 840 } });
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const proto = await ctx.newPage();
-    await proto.goto('file://' + path.resolve(process.cwd(), 'design/Trip Planner.html'));
+    // the prototype loads Leaflet / d3 / topojson from public CDNs (SRI-pinned, so they cannot be mocked): this half is a
+    // screenshot-only comparison with no assertions, so when the CDNs are unreachable it is skipped, not allowed to hang
+    let protoReady = true;
+    try {
+      await proto.goto('file://' + path.resolve(process.cwd(), 'design/Trip Planner.html'), { waitUntil: 'commit' });
+      await proto.waitForFunction(() => 'L' in window && 'd3' in window && 'topojson' in window, undefined, { timeout: 20_000 });
+    } catch {
+      protoReady = false;
+    }
+    if (!protoReady) {
+      test.info().annotations.push({ type: 'note', description: 'prototype CDNs unreachable: cmp-proto-* screenshots not refreshed' });
+      await ctx.close();
+      return;
+    }
     await proto.locator('#file').setInputFiles(SYNTH);
     await proto.waitForTimeout(1500);
     await proto.locator('[data-act="country"]').filter({ hasText: /Türkiye|Turkey|TR/ }).first().click();

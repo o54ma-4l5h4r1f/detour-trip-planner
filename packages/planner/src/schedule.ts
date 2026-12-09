@@ -17,7 +17,8 @@ const emptyLeg = (id: string): Leg => ({
 
 /**
  * Normalised day sequences: duplicates dropped (first occurrence wins), ids unknown to `places`
- * dropped, places that cannot be timed (not in the matrix / unreachable / no stays) moved out.
+ * dropped, places moved out only when there are no stays to time them from (pairs the matrix cannot
+ * route are estimated from coordinates, never dropped).
  */
 export interface Normalised {
   seqs: number[][];
@@ -44,7 +45,7 @@ export function normalise(ctx: Ctx, assignments: DayAssignment[], leftover: stri
     for (const id of a?.placeIds ?? []) {
       const p = take(id);
       if (p < 0) continue;
-      if (canTime && ctx.reachable[p]) seq.push(p);
+      if (canTime) seq.push(p);
       else moved.push(p);
     }
     seqs.push(seq);
@@ -105,7 +106,8 @@ export function buildResult(ctx: Ctx, norm: Normalised): PlanResult {
       day.meals = rec.meals;
       day.legBack = rec.legBack!;
       day.back = out.back;
-      day.lateMin = Math.max(0, out.back - ctx.backBy);
+      const idle = rec.stops.length === 0 && ctx.dayStart[d] === ctx.dayEnd[d];
+      day.lateMin = idle ? 0 : Math.max(0, out.back - ctx.backBy);
       let cost = 0;
       for (const leg of [...rec.stops.map((st) => st.legIn), rec.legBack!]) {
         if (leg.fromId === leg.toId) continue;
@@ -145,8 +147,8 @@ export function buildResult(ctx: Ctx, norm: Normalised): PlanResult {
 
 /**
  * Time the given assignments without reordering anything. Days may come out late or with
- * warnings. Places that cannot be timed (unknown to the matrix, unreachable, no stays) are moved
- * to the leftover; ids not present in `places` are dropped; places mentioned nowhere are appended
+ * warnings. Places the matrix cannot route are estimated from coordinates; places are moved to the
+ * leftover only when there are no stays; ids not present in `places` are dropped; places mentioned nowhere are appended
  * to the leftover (input order) so every place appears exactly once.
  */
 export function schedule(

@@ -1,5 +1,6 @@
 import { CATEGORIES, CATEGORY_LABEL, type Category, type Place } from '@detour/shared';
 import { regionName } from '../lib/regions';
+import { safeHttpUrl } from '../lib/safeUrl';
 
 export interface PopupHandlers {
   onMustSee(id: string): void;
@@ -74,14 +75,17 @@ export function buildPopup(p: Place, isStay: boolean, h: PopupHandlers): HTMLEle
     acts.appendChild(sel2);
   }
 
-  const a = el('a', undefined, 'Google Maps ↗');
-  a.href = p.mapsUrl;
-  a.target = '_blank';
-  a.rel = 'noopener';
-  acts.appendChild(a);
+  const maps = safeHttpUrl(p.mapsUrl);
+  if (maps) {
+    const a = el('a', undefined, 'Google Maps ↗');
+    a.href = maps;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    acts.appendChild(a);
+  }
   root.appendChild(acts);
 
-  if (p.coordsSource === 'lookup') {
+  if (p.coordsSource === 'lookup' && p.source !== 'discover') {
     const loc = el('div', 'loc');
     loc.appendChild(el('span', undefined, 'Located by name — check it’s the right place.'));
     if (h.onUnlocate) {

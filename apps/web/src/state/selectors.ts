@@ -15,14 +15,21 @@ export const placeCity = (p: Place): string => p.city ?? 'Elsewhere';
 
 export const anyCountry = (s: Pick<SelectionState, 'countries'>): boolean => Object.values(s.countries).some(Boolean);
 export const anyCategory = (s: Pick<SelectionState, 'cats'>): boolean => Object.values(s.cats).some(Boolean);
+/**
+ * A place the user added from Discover is part of the trip until removed, whatever the Explore filters say
+ * (its type, country and city need not be selected).
+ */
+export const isAdded = (p: Pick<Place, 'source'>): boolean => p.source === 'discover';
+
 export const categoryOk = (s: Pick<SelectionState, 'cats'>, p: Place): boolean =>
-  !anyCategory(s) || !!s.cats[p.category];
+  isAdded(p) || !anyCategory(s) || !!s.cats[p.category];
 
 export function inSelection(s: SelectionState, p: Place): boolean {
   return (
-    !!s.countries[p.countryCode ?? '??'] &&
-    !!s.cities[cityKey(p.countryCode, placeCity(p))] &&
-    categoryOk(s, p)
+    isAdded(p) ||
+    (!!s.countries[p.countryCode ?? '??'] &&
+      !!s.cities[cityKey(p.countryCode, placeCity(p))] &&
+      categoryOk(s, p))
   );
 }
 
@@ -37,7 +44,7 @@ export function pinState(s: SelectionState, p: Place, any = anyCountry(s)): PinS
   const ok = categoryOk(s, p);
   const countryOn = !!s.countries[p.countryCode ?? '??'] && ok;
   const inS = countryOn && !!s.cities[cityKey(p.countryCode, placeCity(p))];
-  const active = inS || (!any && ok);
+  const active = isAdded(p) || inS || (!any && ok);
   if (active) return p.mustSee ? 'must' : 'active';
   return countryOn ? 'hollow' : 'off';
 }

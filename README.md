@@ -6,17 +6,25 @@ Live: https://o54ma-4l5h4r1f.github.io/detour-trip-planner/
 
 ## Privacy
 
-- **Your file stays in your browser.** `Saved Places.json` is parsed locally and never uploaded.
-- **Trip data lives in `sessionStorage`** and disappears with the browser session. (Only the light/dark preference is kept in `localStorage`.) Saving a trip file or copying a share link is something you do explicitly; a share link carries the trip in the URL fragment, which browsers do not send to servers.
-- **Place names and coordinates do go to public services** so Detour can add place types, opening hours, photos, travel times and weather. Nothing is sent to a server run by this project. The services are:
-  - map tiles: [OpenStreetMap tile servers](https://operations.osmfoundation.org/policies/tiles/) (tile.openstreetmap.de, OSM France, tile.openstreetmap.org), with Esri's public street map as a last fallback;
-  - routes: [OSRM and Valhalla by FOSSGIS](https://routing.openstreetmap.de/) (routing.openstreetmap.de, valhalla1.openstreetmap.de);
-  - weather: [Open-Meteo](https://open-meteo.com/) (coordinates and dates);
-  - exchange rates: [Frankfurter](https://frankfurter.dev/) (only the currency code);
-  - addresses and place lookup by name: [Nominatim](https://nominatim.org/);
-  - opening hours, types and nearby places: [Overpass API](https://overpass-api.de/) and public mirrors (kumi.systems, private.coffee, maps.mail.ru);
-  - photos, articles and nearby landmarks: [Wikipedia](https://www.wikipedia.org/), [Wikidata](https://www.wikidata.org/) and [Wikimedia Commons](https://commons.wikimedia.org/).
-- **Turning background enrichment off.** Open the app with `?enrich=off`, for example `https://o54ma-4l5h4r1f.github.io/detour-trip-planner/?enrich=off`. The choice is remembered for the browser session. Types, hours and photos are then not looked up in the background. Map tiles, routes, weather and exchange rates are still requested when you use those screens, and Discover still queries the services above.
+- **Your file stays in your browser.** `Saved Places.json` is read locally and never uploaded. Nothing is sent to a server run by this project (there is none).
+- **Trip data lives in `sessionStorage`** and disappears with the browser session. Only the light/dark preference is kept in `localStorage`. Saving a trip file or copying a share link is something you do explicitly; a share link carries the trip in the URL fragment, which browsers do not send to servers. If a trip is too large for `sessionStorage`, Detour says so and asks you to save it to a file.
+- **Public services receive part of your data.** Detour only contacts the hosts below, never any other (the page enforces this with a Content-Security-Policy). Lookups cover **only the places inside the countries and cities you select** (nothing is looked up before you select a country), plus saved-by-name places you explicitly ask it to find ("Find these on the map").
+
+### What is sent, and to whom
+
+| Host | Used for | What it receives |
+| --- | --- | --- |
+| `nominatim.openstreetmap.org` (OpenStreetMap) | City names, matching a place to OpenStreetMap, finding saved-by-name places, Discover | Coordinates of selected places; the **name** of a saved-by-name place you asked to find |
+| `overpass-api.de`, `overpass.private.coffee`, `overpass.kumi.systems` (Overpass mirrors) | Place types and opening hours; Discover | Coordinates (a small search radius around selected places or your stay). Names are not sent: matching happens in your browser |
+| `*.wikipedia.org`, `www.wikidata.org`, `query.wikidata.org`, `commons.wikimedia.org`, `upload.wikimedia.org` | Photos, articles, nearby landmarks (Discover) | Wikipedia/Wikidata/Commons identifiers of matched places; for Discover the coordinates of your stay. Photos are loaded from Wikimedia as images |
+| `routing.openstreetmap.de`, `valhalla1.openstreetmap.de` (FOSSGIS) | Walking and driving times | Coordinates of your stays and of the places in your plan |
+| `api.open-meteo.com`, `archive-api.open-meteo.com` | Weather per day | Your stays' coordinates (rounded to 2 decimals) and the trip dates |
+| `api.frankfurter.dev` | Exchange rates for the taxi estimate | The currency code only |
+| `tile.openstreetmap.de`, `*.tile.openstreetmap.fr`, `tile.openstreetmap.org`, `server.arcgisonline.com` (last fallback) | Map tiles | The map tiles (area and zoom) you are looking at, plus your IP address and browser details, as for any website. Tile servers see the map area being viewed |
+
+Every host also sees your IP address. Overpass mirrors: Detour used to list `maps.mail.ru` as a fourth mirror. It was **removed** so that coordinates of personal places are not sent to a server run by a Russian company; the three mirrors listed above remain.
+
+- **Turning lookups off.** Trip menu → **Look up place details online** (a switch; on by default, with a one-time notice in the Explore panel the first time). Open the app with `?enrich=off` to force it off for the session. When off, no request to Nominatim, Overpass, Wikidata, Wikipedia or Commons is made for your saved places, and saved places show no photos. Discover is an explicit action that searches around your stay, so it still contacts those services (and says so in its panel). Routes, weather, exchange rates and map tiles have no switch: they only receive coordinates, dates or a currency as listed above.
 
 ## What is real and what is approximate
 

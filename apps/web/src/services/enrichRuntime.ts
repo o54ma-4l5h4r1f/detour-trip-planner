@@ -1,25 +1,21 @@
 /** Wires the Enricher to the app: the store, the app's places provider, the shared reverse geocoder. */
 import { createReverseGeocoder, type OsmPlacesProvider } from '@detour/providers';
 import { SessionCache } from '../engine/sessionCache';
-import { useStore } from '../state/store';
+import { forcedOff } from '../state/lookupFlags';
+import { useStore, type State } from '../state/store';
 import { Enricher, type EnrichProvider } from './enrich';
 import { getPlaces } from './places';
 import { nominatimDetails } from './nominatimDetails';
 
 /**
- * Background lookups are on for everyone. The one opt-out is `?enrich=off` in the URL, read once at startup and
- * remembered in sessionStorage['detour:enrich'] so later navigation within the session keeps it.
+ * Background lookups follow the user's choice (Trip menu switch, one-time notice in Explore). The one forced opt-out is
+ * `?enrich=off` in the URL, read once at startup and remembered in sessionStorage['detour:enrich'].
  */
-export function enrichDisabled(search: string = location.search): boolean {
-  let off = new URLSearchParams(search).get('enrich') === 'off';
-  try {
-    if (off) sessionStorage.setItem('detour:enrich', 'off');
-    else off = sessionStorage.getItem('detour:enrich') === 'off';
-  } catch {
-    /* storage unavailable: the URL alone decides */
-  }
-  return off;
-}
+export const enrichDisabled = forcedOff;
+
+/** Lookups may run: switched on, not forced off, and the notice was answered or is on screen (Explore). */
+export const lookupsActive = (s: Pick<State, 'lookups' | 'step'>): boolean =>
+  s.lookups.on && !s.lookups.forcedOff && (s.lookups.ack || s.step === 'explore');
 
 const provider: EnrichProvider = {
   reverseDetails: (ref, signal) => nominatimDetails(ref, signal),
@@ -41,7 +37,7 @@ export function getEnricher(): Enricher {
       apply: (b) => useStore.getState().applyEnrichment(b),
     },
     provider,
-    createReverseGeocoder({ cache: new SessionCache({ prefix: 'detour:geo:', maxBytes: 600_000 }) }),
+    createReverseGeocoder({ cache: new SessionCache({ name: 'geo', maxBytes: 600_000 }) }),
   ));
 }
 
@@ -49,11 +45,13 @@ let wired = false;
 
 /** Call once after hydrate(). Starts working on whatever the session already holds and follows changes. */
 export function startEnrichment(): void {
-  if (wired || enrichDisabled()) return;
+  if (wired) return;
   wired = true;
   const e = getEnricher();
+  e.setEnabled(lookupsActive(useStore.getState()));
   let timer: ReturnType<typeof setTimeout> | undefined;
   useStore.subscribe((s, prev) => {
+    if (s.lookups !== prev.lookups || s.step !== prev.step) e.setEnabled(lookupsActive(s));
     if (Object.keys(prev.enrich).length > 0 && Object.keys(s.enrich).length === 0 && s.places !== prev.places) {
       e.stop(); // a new import / start over: forget everything in flight
       e.start();

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Place } from '@detour/shared';
+import { useStore } from '../state/store';
+import { safeHttpUrl } from '../lib/safeUrl';
 import { usePlacePhoto } from '../services/photos';
 import { CategoryIcon } from './CategoryIcon';
 
@@ -31,9 +33,12 @@ function useSeen(ref: React.RefObject<Element | null>): boolean {
 export function PlaceThumb({ place, width = 120, title, children }: { place: Place; width?: number; title?: string; children?: ReactNode }) {
   const ref = useRef<HTMLSpanElement>(null);
   const seen = useSeen(ref);
-  const photo = usePlacePhoto(place, width, seen);
+  // saved places only get photos while online lookups are on (an <img> contacts Wikimedia too)
+  const lookups = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
+  const photo = usePlacePhoto(place, width, seen && lookups);
   const [failed, setFailed] = useState<string | null>(null);
-  const show = photo && failed !== photo.url ? photo : null;
+  const photoSrc = safeHttpUrl(photo?.url);
+  const show = lookups && photo && photoSrc && failed !== photo.url ? { ...photo, url: photoSrc } : null;
   return (
     <span ref={ref} className="ict ph" {...(title ? { title } : {})} data-photo={show ? 'yes' : 'no'}>
       <CategoryIcon category={place.category} size={16} />

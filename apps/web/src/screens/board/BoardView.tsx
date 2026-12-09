@@ -6,6 +6,7 @@ import { getEngine } from '../../state/engine';
 import { useStore } from '../../state/store';
 import { planDayOf, selectDayViews, selectLookup } from '../../state/tripSelectors';
 import type { DayWeather } from '../../engine/weather';
+import { refocus } from '../plan/PlanContext';
 import { buildBoard, type BoardCard, type BoardColumn } from './model';
 
 type Ctl = 'up' | 'down' | 'move';
@@ -30,7 +31,7 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
   const focus = useStore((s) => s.focus);
   const setCategory = useStore((s) => s.setCategory);
   const { id, name } = card;
-  const fly = (): void => focus(id);
+  const fly = (kb = false): void => focus(id, kb);
   const drop = dnd.dropProps({ day, beforeId: id }, 'bc');
   return (
     <div
@@ -55,11 +56,11 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
           className="pn"
           role="button"
           tabIndex={0}
-          onClick={fly}
+          onClick={() => fly()}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              fly();
+              fly(true);
             }
           }}
         >
@@ -187,6 +188,11 @@ export default function BoardView() {
   const stays = useStore((s) => s.stays);
   const settings = useStore((s) => s.settings);
   const { movePlaceTo, nudgePlace, tidyDay, toggleLock, replanNow, setPlanView } = useStore.getState();
+  /** Leave the board; focus returns to the "Board" tab that opened it. */
+  const closeBoard = useCallback(() => {
+    setPlanView('all');
+    refocus('[data-tab="board"]');
+  }, [setPlanView]);
   const [wx, setWx] = useState<ReadonlyArray<DayWeather | null>>([]);
   const [said, setSaid] = useState('');
   const pending = useRef<Pending | null>(null);
@@ -262,11 +268,11 @@ export default function BoardView() {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || e.defaultPrevented || useStore.getState().pick) return;
       if ((e.target as HTMLElement | null)?.tagName === 'SELECT') return;
-      setPlanView('all');
+      closeBoard();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [setPlanView]);
+  }, [closeBoard]);
 
   if (!board || !plan) return null;
   const days = board.columns.length;
@@ -296,7 +302,7 @@ export default function BoardView() {
           >
             Re-plan unlocked days
           </button>
-          <button type="button" className="btn ghost" onClick={() => setPlanView('all')}>
+          <button type="button" className="btn ghost" onClick={closeBoard}>
             Close board
           </button>
         </div>

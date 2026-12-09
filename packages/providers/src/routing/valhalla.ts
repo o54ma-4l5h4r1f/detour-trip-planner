@@ -1,7 +1,7 @@
 import type { Mode, TravelMatrix } from '@detour/shared';
 import { cached, ProviderError, resolveDeps, upstreamJson, type ProviderDeps } from '../core';
-import { checkNodes, checkPoints, hashKey, lngLat, orInf, ROUTING_TTL } from './shared';
-import type { RouteResult, RoutingNode, RoutingProvider } from './types';
+import { checkNodes, checkPoints, hashKey, lngLat, NO_PAIR, orInf, packPairs, ROUTING_TTL } from './shared';
+import type { PairQuery, PairResult, RouteResult, RoutingNode, RoutingProvider } from './types';
 
 export const VALHALLA_BASE = 'https://valhalla1.openstreetmap.de';
 /** Measured on the public FOSSGIS instance: sources x targets must be <= 100 per request. */
@@ -236,6 +236,49 @@ export class ValhallaRouting implements RoutingProvider {
       walkM: dec(walk.m),
       driveM: dec(drive.m),
     };
+  }
+
+  async pairs(queries: PairQuery[]): Promise<PairResult[]> {
+    const out: PairResult[] = queries.map(() => ({ ...NO_PAIR }));
+    for (const mode of ['walk', 'drive'] as const) {
+      const limitKm = this.maxKm[mode];
+      const want: number[] = [];
+      queries.forEach((q, i) => {
+        if (!(mode === 'walk' ? q.walk : q.drive) || q.from.id === q.to.id) return;
+        const a = { lat: q.from.lat, lon: q.from.lng };
+        const b = { lat: q.to.lat, lon: q.to.lng };
+        if (haversineKm(a, b) <= limitKm) want.push(i); // beyond the cap the service rejects the request
+      });
+      // callers order pairs so that neighbours are adjacent (chain order / spatial sort): rectangles pack well
+      const plain = queries.map((q) => ({ from: q.from.id, to: q.to.id }));
+      for (const g of packPairs(plain, want, this.maxPairs)) {
+        const srcs = [...new Map(g.map((i) => [queries[i]!.from.id, queries[i]!.from])).values()];
+        const tgts = [...new Map(g.map((i) => [queries[i]!.to.id, queries[i]!.to])).values()];
+        const ll = (n: RoutingNode): [number, number] => lngLat(n.lat, n.lng);
+        const s = srcs.map(ll);
+        const t = tgts.map(ll);
+        const grid = await cached(this.cache, await hashKey('valp', mode, [...s, ...t]), ROUTING_TTL, async () => {
+          const res = await this.call<VMatrix>('/sources_to_targets', {
+            sources: s.map(([lon, lat]) => ({ lat, lon })),
+            targets: t.map(([lon, lat]) => ({ lat, lon })),
+            costing: COSTING[mode],
+          });
+          const r = res.sources_to_targets;
+          if (!Array.isArray(r) || r.length !== s.length || r.some((row) => !Array.isArray(row) || row.length !== t.length)) throw bad();
+          return r.map((row) => row.map((c) => [c?.time ?? null, c?.distance ?? null] as [number | null, number | null]));
+        });
+        for (const i of g) {
+          const a = srcs.findIndex((n) => n.id === queries[i]!.from.id);
+          const b = tgts.findIndex((n) => n.id === queries[i]!.to.id);
+          const [time, dist] = grid[a]?.[b] ?? [null, null];
+          const sec = orInf(time);
+          const m = Number.isFinite(orInf(dist)) ? orInf(dist) * 1000 : Infinity; // distance is in km
+          if (mode === 'walk') Object.assign(out[i]!, { walkSec: sec, walkM: m });
+          else Object.assign(out[i]!, { driveSec: sec, driveM: m });
+        }
+      }
+    }
+    return out;
   }
 
   async route(mode: Mode, points: [number, number][]): Promise<RouteResult> {

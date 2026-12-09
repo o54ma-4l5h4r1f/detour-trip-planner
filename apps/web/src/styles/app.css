@@ -107,3 +107,13 @@ label.lbl{cursor:pointer}
 .pop .loc button{display:block;margin-top:4px;font:600 12px 'Schibsted Grotesk';color:var(--accent-ink);text-decoration:underline}
 #sheet .pfoot .btn{white-space:nowrap}
 @media(max-width:1100px){#sheet .pfoot{padding:14px 16px;gap:8px}#sheet .pfoot .btn{padding:8px 12px}}
+
+.tile-note{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:900;font-size:12px;padding:4px 10px;border-radius:99px;background:var(--panel);box-shadow:var(--shadow);pointer-events:none}
+.skip{position:fixed;left:16px;top:-80px;z-index:2000;background:var(--accent);color:#fff;padding:8px 14px;border-radius:99px;font-weight:600;font-size:13px}
+.skip:focus{top:16px}
+/* privacy switch in the Trip menu, persistence note */
+.tmenu .tprivacy{border-top:1px solid var(--line);margin:6px 6px 0;padding:8px 6px 0}
+.tmenu .tprivacy .rowb{gap:10px}
+.tmenu .tprivacy p{margin:4px 0 6px;font-size:12px}
+.tmenu .tog:disabled{opacity:.45;cursor:not-allowed}
+.persist-note{position:fixed;left:16px;bottom:16px;max-width:360px;z-index:1100;margin:0;box-shadow:var(--shadow)}

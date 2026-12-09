@@ -12,7 +12,7 @@ export function PlanTabs({ days }: { days: number }) {
       <button type="button" className={`tab ${view === 'all' ? 'on' : ''}`} aria-current={view === 'all' ? 'true' : undefined} onClick={() => setPlanView('all')}>
         Overview
       </button>
-      <button type="button" className="tab" onClick={() => setPlanView('board')}>
+      <button type="button" className="tab" data-tab="board" onClick={() => setPlanView('board')}>
         Board ⤢
       </button>
       {Array.from({ length: days }, (_, d) => (

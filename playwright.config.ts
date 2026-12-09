@@ -9,6 +9,8 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
   workers: 1,
+  retries: 0,
+  globalSetup: './e2e/global-setup.ts',
   reporter: [['list']],
   use: {
     baseURL: `http://127.0.0.1:${port}${preview ? BASE : '/'}`,
@@ -23,5 +25,5 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
   },
-  testMatch: preview ? /basepath\.spec\.ts/ : /(explore|setup|plan|board|discover|enrich|share)\.spec\.ts/,
+  testMatch: preview ? /(basepath|xss|privacy)\.spec\.ts/ : /(xss|privacy|explore|setup|plan|board|discover|enrich|share|robust)\.spec\.ts/,
 });

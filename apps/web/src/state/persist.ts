@@ -1,11 +1,62 @@
+import { evictCaches, purgeLegacyCaches } from '../engine/sessionCache';
+import { exportTrip, importTrip, TripFileError, type ParsedTrip } from '../lib/tripFile';
 import { normalizeFilters } from '../screens/discover/filters';
-import { TRIP_STEPS, useStore, type PersistedState, type State, type Theme } from './store';
+import { STEPS, TRIP_STEPS, useStore, type PinMode, type State, type Step, type Theme } from './store';
 
 /** Bump when the persisted shape changes incompatibly. */
 export const STORAGE_KEY = 'detour:state:v1';
+/** A state that could not be restored is kept here (only when small) for inspection; never read back. */
+export const CORRUPT_KEY = 'detour:state:corrupt';
+const CORRUPT_MAX = 200_000;
+const PHOTOS_KEY = 'detour:photos';
 const DEBOUNCE_MS = 300;
 
-const pick = (s: State): Omit<PersistedState, 'theme'> => ({
+/** UI fields stored next to the trip (everything else is the trip file shape, validated by the same code). */
+interface PersistedUi {
+  step: Step;
+  pinMode: PinMode;
+  discover: unknown;
+  hold: string[];
+  scopeKey: string;
+}
+
+/** What is written to sessionStorage: a trip file (same validators on the way back) plus the UI fields. */
+export function serializeState(s: State): string {
+  const ui: PersistedUi = { step: s.step, pinMode: s.pinMode, discover: s.discover, hold: s.hold, scopeKey: s.scopeKey };
+  return JSON.stringify({ ...exportTrip(s), ui });
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Validate a persisted blob with the trip-file validators plus the UI fields. A damaged plan (stays, days) is
+ * dropped and rebuilt from the places and settings; anything else wrong throws.
+ */
+export function parseState(raw: string): { trip: ParsedTrip; ui: Omit<PersistedUi, 'discover'> & { discover: ReturnType<typeof normalizeFilters> } } {
+  const json: unknown = JSON.parse(raw);
+  let trip: ParsedTrip;
+  try {
+    trip = importTrip(json);
+  } catch (e) {
+    if (!(e instanceof TripFileError) || e.code !== 'invalid' || !isObj(json)) throw e;
+    trip = importTrip({ ...json, stays: [], assignments: [], leftover: [], dwellOverrides: {}, stayCandidates: [] });
+  }
+  const u = isObj(json) && isObj(json.ui) ? json.ui : {};
+  const ids = new Set(trip.leftover);
+  return {
+    trip,
+    ui: {
+      step: STEPS.some((x) => x.key === u.step) && trip.places.length > 0 ? (u.step as Step) : 'import',
+      pinMode: u.pinMode === 'icons' ? 'icons' : 'numbers',
+      discover: normalizeFilters(u.discover),
+      hold: Array.isArray(u.hold) ? u.hold.filter((x): x is string => typeof x === 'string' && ids.has(x)) : [],
+      scopeKey: trip.stays.length > 0 && typeof u.scopeKey === 'string' && u.scopeKey.length < 2_000_000 ? u.scopeKey : '',
+    },
+  };
+}
+
+/** The fields whose change schedules a write (identity compare). */
+const pick = (s: State) => ({
   places: s.places,
   unresolved: s.unresolved,
   importStats: s.importStats,
@@ -44,22 +95,76 @@ export function disablePersistence(): void {
   enabled = false;
 }
 
-/** Session-only: survives a reload in the same tab, gone when the tab/session closes. */
+/** Session-only: survives a reload in the same tab, gone when the tab/session closes. Never throws. */
 export function hydrate(): void {
+  const theme = (): Theme => readTheme() ?? useStore.getState().theme;
+  purgeLegacyCaches(); // entries of the old cache scheme; the saved trip and the flags are never touched
+  let raw: string | null = null;
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    const saved = raw ? (JSON.parse(raw) as Partial<PersistedState>) : null;
-    if (saved && Array.isArray(saved.places)) {
-      const step = saved.places.length === 0 || saved.step === 'import' ? 'import' : (saved.step ?? 'explore');
-      useStore.setState({ ...saved, discover: normalizeFilters(saved.discover), theme: readTheme() ?? useStore.getState().theme, step });
-    }
+    raw = sessionStorage.getItem(STORAGE_KEY);
   } catch {
-    /* private mode / blocked or corrupt storage: start empty */
+    /* private mode / blocked storage: start empty */
   }
-  useStore.setState({ hydrated: true, theme: readTheme() ?? useStore.getState().theme });
-  // the plan is derived: rebuild it from the saved settings, stays and order
-  const st = useStore.getState();
-  if (TRIP_STEPS.includes(st.step)) st.ensureTrip();
+  if (raw) {
+    try {
+      const { trip, ui } = parseState(raw);
+      useStore.setState({ ...trip, ...ui, theme: theme() });
+    } catch {
+      // damaged, hand-edited, hostile or from an incompatible version: start clean (Import screen)
+      try {
+        sessionStorage.removeItem(STORAGE_KEY);
+        if (raw.length <= CORRUPT_MAX) sessionStorage.setItem(CORRUPT_KEY, raw);
+        else sessionStorage.removeItem(CORRUPT_KEY);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  useStore.setState({ hydrated: true, theme: theme() });
+  try {
+    // the plan is derived: rebuild it from the saved settings, stays and order
+    const st = useStore.getState();
+    if (TRIP_STEPS.includes(st.step)) st.ensureTrip();
+  } catch {
+    useStore.getState().startOver();
+  }
+}
+
+/**
+ * Write the state. On a full storage the caches are evicted (oldest first) and the write retried once. If it still
+ * does not fit, the old (now stale) blob is removed rather than silently kept, and the UI is told so. Never writes a
+ * partial state.
+ */
+export function writeState(s: State, store: Storage = sessionStorage): boolean {
+  if (s.places.length === 0 && s.unresolved.length === 0) {
+    store.removeItem(STORAGE_KEY);
+    return true;
+  }
+  let blob: string;
+  try {
+    blob = serializeState(s);
+  } catch {
+    return false;
+  }
+  try {
+    store.setItem(STORAGE_KEY, blob);
+    return true;
+  } catch {
+    /* quota: make room, once */
+  }
+  evictCaches(store);
+  try {
+    store.removeItem(PHOTOS_KEY);
+    store.setItem(STORAGE_KEY, blob);
+    return true;
+  } catch {
+    try {
+      store.removeItem(STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    return false;
+  }
 }
 
 export function startPersisting(): void {
@@ -69,12 +174,13 @@ export function startPersisting(): void {
     if (!enabled) return;
     const s = useStore.getState();
     if (!s.hydrated) return;
+    let ok = false;
     try {
-      if (s.places.length === 0 && s.unresolved.length === 0) sessionStorage.removeItem(STORAGE_KEY);
-      else sessionStorage.setItem(STORAGE_KEY, JSON.stringify(pick(s)));
+      ok = writeState(s);
     } catch {
-      /* quota exceeded or storage unavailable: keep working in memory */
+      ok = true; // storage unavailable (private mode): nothing to report, the trip lives in memory
     }
+    if (ok === s.persistFailed) s.setPersistFailed(!ok);
   };
   let last = pick(useStore.getState());
   let theme = useStore.getState().theme;

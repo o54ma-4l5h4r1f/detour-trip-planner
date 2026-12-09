@@ -107,3 +107,26 @@ describe('FallbackRouting', () => {
     expect(new FallbackRouting([fake(1, 'v').p]).activeName).toBe('v');
   });
 });
+
+describe('FallbackRouting.pairs', () => {
+  const q = [{ from: { id: 'a', lat: 1, lng: 1 }, to: { id: 'b', lat: 1.01, lng: 1 }, walk: true, drive: true }];
+  it('falls over to the next provider and emulates pairs through matrix when a provider has none', async () => {
+    const a = fake(1, 'osrm');
+    a.state.fail = true;
+    a.p.pairs = async () => {
+      throw new ProviderError(502, 'upstream_error', 'down');
+    };
+    const matrixOnly: RoutingProvider & { name: string } = {
+      name: 'ors',
+      async matrix(ns) {
+        return { ids: ns.map((n) => n.id), walkSec: [[0, 70], [70, 0]], driveSec: [[0, 20], [20, 0]], walkM: [[0, 90], [90, 0]], driveM: [[0, 95], [95, 0]] };
+      },
+      async route() {
+        return rr(1);
+      },
+    };
+    const f = new FallbackRouting([a.p, matrixOnly], { cooldownMs: 1000 });
+    const out = await f.pairs(q);
+    expect(out).toEqual([{ walkSec: 70, walkM: 90, driveSec: 20, driveM: 95 }]);
+  });
+});

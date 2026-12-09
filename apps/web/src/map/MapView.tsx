@@ -314,7 +314,23 @@ export function MapView() {
     if (!isMapAlive(map) || !focusPlace) return;
     const pl = useStore.getState().places.find((p) => p.id === focusPlace.id);
     if (!pl?.coords) return;
+    const invoker = document.activeElement as HTMLElement | null;
     showPopupRef.current(pl);
+    if (focusPlace.kb) {
+      // keyboard users: the popup (type, must-see, stay here, move) takes focus; Esc/close returns it
+      const pop = popup.current?.popup;
+      const first = pop?.getElement()?.querySelector<HTMLElement>('select, button');
+      first?.focus({ preventScroll: true });
+      pop?.getElement()?.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === 'Escape') pop.close();
+      });
+      pop?.once('remove', () =>
+        setTimeout(() => {
+          const a = document.activeElement;
+          if ((!a || a === document.body || a.closest('.leaflet-popup')) && invoker?.isConnected) invoker.focus();
+        }, 0),
+      );
+    }
     const zoom = Math.max(map.getZoom(), 15);
     // with the planning board open, centre the pin in the strip of map above it
     const boardH = document.getElementById('board')?.offsetHeight ?? 0;

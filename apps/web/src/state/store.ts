@@ -3,6 +3,7 @@ import type { Category, LatLng, Place } from '@detour/shared';
 import type { ImportStats } from '../lib/importer';
 import { reduceEnrichment, unlocatePlace, type EnrichBatch, type EnrichMap } from '../lib/enrichMerge';
 import { getEngine } from './engine';
+import { readLookupFlags, writeLookupFlags, type LookupFlags } from './lookupFlags';
 import { cityKey, placeCity, selectScope } from './selectors';
 import { DEFAULT_FILTERS, type DiscoverFilters } from '../screens/discover/filters';
 import {
@@ -75,9 +76,13 @@ export interface UiState {
   /** City chip hovered/focused (ring + label on map). */
   hoverCity: { cc: string; city: string } | null;
   /** Place whose popup should open + fly. `n` makes repeated requests distinct. */
-  focusPlace: { id: string; n: number } | null;
+  focusPlace: { id: string; n: number; kb?: boolean } | null;
   /** Place (OSM id or saved id) whose detail sheet is open in Discover. */
   discoverSel: string | null;
+  /** Online place lookups: the user's switch and the one-time notice (session flags, not part of the trip). */
+  lookups: LookupFlags;
+  /** The trip could not be kept in sessionStorage (too large): shown as a note, save to a file instead. */
+  persistFailed: boolean;
 }
 
 export interface Actions extends TripActions {
@@ -101,13 +106,19 @@ export interface Actions extends TripActions {
   setHot(id: string | null): void;
   setHoverCC(cc: string | null): void;
   setHoverCity(v: { cc: string; city: string } | null): void;
-  focus(id: string): void;
+  /** Fly to a place and open its popup; `kb` moves keyboard focus into the popup. */
+  focus(id: string, kb?: boolean): void;
   /** "Start over / import another file": clears all imported data and selections. */
   startOver(): void;
   /** One batch of background-enrichment results (lib/enrichMerge.ts); at most one plan refresh per call. */
   applyEnrichment(batch: EnrichBatch): void;
   /** "Not right - remove from map": a place located by name goes back to the saved-by-name list. */
   unlocate(id: string): void;
+  /** The "Look up place details online" switch. */
+  setLookups(on: boolean): void;
+  /** The one-time notice in Explore was answered (`off` also switches lookups off). */
+  answerLookupsNotice(off: boolean): void;
+  setPersistFailed(v: boolean): void;
   /** Restore a trip file / shared trip: replaces the session and opens the plan (Explore when there is none). */
   loadTrip(t: TripSnapshot): void;
 }
@@ -151,6 +162,20 @@ export const useStore = create<State>()((set, get) => ({
   hoverCity: null,
   focusPlace: null,
   discoverSel: null,
+  lookups: readLookupFlags(),
+  persistFailed: false,
+
+  setLookups: (on) => {
+    const l = { ...get().lookups, on, ack: true };
+    writeLookupFlags(l);
+    set({ lookups: l });
+  },
+  answerLookupsNotice: (off) => {
+    const l = { ...get().lookups, ack: true, ...(off ? { on: false } : {}) };
+    writeLookupFlags(l);
+    set({ lookups: l });
+  },
+  setPersistFailed: (persistFailed) => set({ persistFailed }),
 
   loadImport: (places, unresolved, importStats) =>
     {
@@ -204,7 +229,7 @@ export const useStore = create<State>()((set, get) => ({
   setHot: (hotId) => set({ hotId }),
   setHoverCC: (hoverCC) => set({ hoverCC }),
   setHoverCity: (hoverCity) => set({ hoverCity }),
-  focus: (id) => set({ focusPlace: { id, n: (get().focusPlace?.n ?? 0) + 1 } }),
+  focus: (id, kb) => set({ focusPlace: { id, n: (get().focusPlace?.n ?? 0) + 1, ...(kb ? { kb } : {}) } }),
 
   startOver: () => {
     resetTripRuntime();
@@ -240,7 +265,7 @@ export const useStore = create<State>()((set, get) => ({
   unlocate: (id) => {
     const s = get();
     const p = s.places.find((x) => x.id === id);
-    if (!p || p.coordsSource !== 'lookup') return;
+    if (!p || p.coordsSource !== 'lookup' || p.source === 'discover') return;
     const keyBefore = s.scopeKey === scopeKeyOf(s);
     const { [id]: _d, ...dwell } = s.dwellOverrides;
     set({
@@ -261,7 +286,9 @@ export const useStore = create<State>()((set, get) => ({
   loadTrip: (t) => {
     resetTripRuntime();
     const step = t.assignments.length > 0 && t.stays.length > 0 ? 'plan' : 'explore';
-    set({ ...emptyData(), ...emptyTrip(), ...t, step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null, hold: [] });
+    // places the user added from Discover stay in "didn't fit" until they are moved or a re-plan is asked for
+    const held = new Set(t.places.filter((p) => p.source === 'discover').map((p) => p.id));
+    set({ ...emptyData(), ...emptyTrip(), ...t, step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null, hold: t.leftover.filter((id) => held.has(id)) });
     set({ scopeKey: scopeKeyOf(get()) });
     get().setStep(step);
   },

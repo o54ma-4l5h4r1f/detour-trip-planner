@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PlacesCapabilities } from '@detour/providers';
 import { fmtDur } from '../../engine';
+import { useStore } from '../../state/store';
 import { dayColour } from '../../lib/constants';
+import { safeHttpUrl } from '../../lib/safeUrl';
 import { resolvePhotos, type PhotoInfo } from '../../services/places';
 import type { Fits } from '../../screens/discover/fits';
 import { legText, type LegInfo } from '../../screens/discover/legs';
@@ -32,17 +34,21 @@ function Gallery({ data }: { data: SheetData }) {
   const [photos, setPhotos] = useState<PhotoInfo[]>([]);
   const [active, setActive] = useState(0);
   const [failed, setFailed] = useState<Set<string>>(new Set());
+  // a saved place's photos are a lookup too: not while lookups are off
+  const lookups = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
+  const blocked = data.saved && !lookups;
   useEffect(() => {
     let live = true;
     setPhotos([]);
+    if (blocked) return undefined;
     setActive(0);
     setFailed(new Set());
     void resolvePhotos(data.photo, 800, { all: true, byDetails: data.photoByDetails }).then((p) => live && setPhotos(p));
     return () => {
       live = false;
     };
-  }, [data.id]);
-  const ok = photos.filter((p) => !failed.has(p.url));
+  }, [data.id, blocked]);
+  const ok = photos.filter((p) => !failed.has(p.url) && safeHttpUrl(p.url));
   const hero = ok[Math.min(active, ok.length - 1)];
   const others = ok.map((p, i) => ({ p, i })).filter((x) => x.p !== hero);
   const tiles = others.slice(0, 3);
@@ -51,9 +57,9 @@ function Gallery({ data }: { data: SheetData }) {
   return (
     <>
       <div className="ph hero" data-testid="sheet-hero" data-photo={hero ? 'yes' : 'no'}>
-        {hero ? <img src={hero.url} alt="" draggable={false} onError={() => bad(hero.url)} /> : <span>No photo</span>}
-        {hero?.credit && (
-          <a className="credit" href={hero.credit} target="_blank" rel="noopener noreferrer">
+        {hero ? <img src={safeHttpUrl(hero.url)} alt="" draggable={false} onError={() => bad(hero.url)} /> : <span>No photo</span>}
+        {safeHttpUrl(hero?.credit) && (
+          <a className="credit" href={safeHttpUrl(hero?.credit)} target="_blank" rel="noopener noreferrer">
             Photo: Wikimedia Commons
           </a>
         )}
@@ -63,7 +69,7 @@ function Gallery({ data }: { data: SheetData }) {
           <div className="gal" style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
             {tiles.map(({ p, i }, n) => (
               <button type="button" key={p.url} className="ph th" style={{ flex: 1, height: 54 }} aria-label={`Show photo ${i + 1}`} onClick={() => setActive(ok.indexOf(p))}>
-                <img src={p.url} alt="" draggable={false} onError={() => bad(p.url)} />
+                <img src={safeHttpUrl(p.url)} alt="" draggable={false} onError={() => bad(p.url)} />
                 {n === tiles.length - 1 && more > 0 && <span className="more">+{more}</span>}
               </button>
             ))}
@@ -145,7 +151,8 @@ export function PlaceSheet(p: SheetProps) {
   }, [p.onClose]);
 
   const site = safeUrl(d.website);
-  const wiki = wikipediaUrl(d.wikipedia);
+  const wiki = safeHttpUrl(wikipediaUrl(d.wikipedia)) ?? null;
+  const mapsHref = safeHttpUrl(d.mapsUrl);
   const ph = d.popularTimes && caps.popularTimes;
   return (
     <div id="sheet" style={{ display: 'flex' }} role="dialog" aria-modal="false" aria-labelledby="sheet-title" ref={root} tabIndex={-1}>
@@ -264,9 +271,11 @@ export function PlaceSheet(p: SheetProps) {
               </select>
             )
           )}
-          <a className="btn ghost" href={d.mapsUrl} target="_blank" rel="noopener noreferrer">
-            Google Maps ↗
-          </a>
+          {mapsHref && (
+            <a className="btn ghost" href={mapsHref} target="_blank" rel="noopener noreferrer">
+              Google Maps ↗
+            </a>
+          )}
         </div>
       </div>
     </div>

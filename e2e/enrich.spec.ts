@@ -26,8 +26,9 @@ test('lookups run in the background: progress, real types, located-by-name popup
   m.hold();
   await open(page);
 
-  // before any selection: name-only places are looked up, nothing blocks
+  // name-only places are looked up only when asked for ("Find these on the map"); nothing blocks
   await expect(page.locator('.note', { hasText: 'saved by name only' })).toBeVisible();
+  await page.getByRole('button', { name: 'Find these on the map' }).click();
   await expect(page.locator('.note', { hasText: 'Found 1 of 2 by name' })).toBeVisible({ timeout: 20_000 });
   await expect(row(page, 'Zeta Test Bazaar')).toContainText('found by name');
 
@@ -36,7 +37,9 @@ test('lookups run in the background: progress, real types, located-by-name popup
   await row(page, 'Epsilon Testcorner').click();
   await page.locator('.leaflet-popup select[aria-label="Type"]').selectOption('viewpoint');
   await expect(row(page, 'Epsilon Testcorner')).toContainText('Viewpoint');
-  await page.mouse.click(1000, 450);
+  // close the popup with its own button (a click on the map would land on the Türkiye polygon and select the country)
+  await page.locator('.leaflet-popup-close-button').click();
+  await expect(page.locator('.leaflet-popup')).toHaveCount(0);
 
   // choose the country: details lookups start (held by the mock so the running state can be seen)
   await turkey(page).click();
@@ -105,19 +108,28 @@ test('a manually edited plan keeps its order when hours arrive, but shows the ne
   m.hold();
   await open(page);
   await turkey(page).click();
+  // lookups run for places in scope once the one-time privacy notice is answered; leaving Explore unanswered pauses them
+  await page.getByTestId('lookups-notice').getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('lookups-notice')).toHaveCount(0);
   await page.locator('.steps button', { hasText: 'Trip setup' }).click();
   await expect(page.locator('#panel h1')).toHaveText('Shape the trip');
   await page.locator('.steps button', { hasText: 'Plan' }).click();
   await expect(page.getByTestId('plan-day').first()).toBeVisible();
-  // day 1 detail, move the first stop down (a manual edit)
-  await page.locator('.tabs .tab', { hasText: 'Day 1' }).click();
+  // open the first day that has at least two stops (the planner may leave a far-away or lone place on a day of its own)
   const stops = page.getByTestId('stop');
-  await expect(stops.first()).toBeVisible();
+  const tabs = page.locator('.tabs .tab', { hasText: /^Day \d/ });
+  let opened = false;
+  for (let i = 0; i < (await tabs.count()) && !opened; i++) {
+    await tabs.nth(i).click();
+    await expect(stops.first()).toBeVisible();
+    opened = (await stops.count()) >= 2;
+  }
+  expect(opened).toBe(true);
   const names = async (): Promise<string[]> => (await page.getByTestId('stop').locator('.pn').allInnerTexts()).map((s) => s.trim());
   const first = (await names())[0]!;
   await page.getByRole('button', { name: `Move ${first} down` }).click();
+  await expect.poll(async () => (await names())[0]).not.toBe(first); // a manual edit
   const edited = await names();
-  expect(edited[0]).not.toBe(first);
   const noWarn = await page.locator('.tag.w').count();
 
   // hours arrive (the places are only open 03:00-03:30): the order stays, a warning appears

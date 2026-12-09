@@ -166,7 +166,10 @@ test.describe('planning board', () => {
 
     // reload keeps the manual arrangement and the lock
     const day3 = await names(cols(page).nth(2));
-    await page.waitForTimeout(700);
+    // the session is saved a moment after the last change: wait until it holds day 3's arrangement
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('detour:state:v1') ?? '{}').assignments?.[2]?.placeIds?.length ?? 0))
+      .toBe(day3.length);
     await page.reload();
     await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: /^Board/ }).click();

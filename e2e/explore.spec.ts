@@ -50,7 +50,7 @@ test('fixture: countries, border, cities, type filter, screenshots', async ({ pa
 
   // unresolved notice
   await expect(page.locator('.note', { hasText: 'saved by name only' })).toContainText('18');
-  await page.locator('.note button.link').click();
+  await page.locator('.note').getByRole('button', { name: 'Show', exact: true }).click();
   await expect(page.locator('.orphans a').first()).toHaveAttribute('target', '_blank');
 
   // dark + other size

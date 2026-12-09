@@ -1,8 +1,9 @@
 import { haversineM, type DayAssignment, type LatLng, type Place, type PlanResult, type Settings, type Stay } from '@detour/shared';
-import { clampStays, defaultSettings, defaultStay, nodesFor, plannerTariff, type TripState } from '../engine';
+import { clampStays, defaultSettings, defaultStay, legsOfPlan, plannerTariff, type TripState } from '../engine';
 import { getEngine, knownRates } from './engine';
 import { selectScope, type SelectionState } from './selectors';
 import type { State } from './store';
+import { fitWindow } from '../lib/format';
 
 export type PlanView = 'all' | 'board' | number;
 
@@ -33,6 +34,8 @@ export interface TripUi {
   pick: PickState | null;
   /** Every travel time of the current plan is a real road time (else straight-line estimates). */
   travelReal: boolean;
+  /** Some, but not every, leg of the current plan is a real road time. */
+  travelPartial: boolean;
   /** Polite live-region text for stay moves. */
   announce: string;
 }
@@ -89,6 +92,7 @@ export const emptyTrip = (): TripFields & TripUi => ({
   planView: 'all',
   pick: null,
   travelReal: false,
+  travelPartial: false,
   announce: '',
 });
 
@@ -183,9 +187,10 @@ function priced(settings: Settings, stays: Stay[], places: Place[]): Settings {
   return sameTaxi(taxi, settings.taxi) ? settings : { ...settings, taxi };
 }
 
-const realNow = (ts: TripState): boolean => {
-  const nodes = nodesFor(ts.places, ts.stays);
-  return nodes.length > 1 && getEngine().travel.missingCount(nodes) === 0;
+/** Truthful travel indicator: "real" only when every leg shown in `plan` is a real road time. */
+const travelFlags = (plan: PlanResult | null): { travelReal: boolean; travelPartial: boolean } => {
+  const st = getEngine().travelState(plan);
+  return { travelReal: st === 'real', travelPartial: st === 'partial' };
 };
 
 /** Live FX once per session and currency; when they arrive the tariff is refreshed and costs re-timed. */
@@ -220,8 +225,8 @@ function startRefine(set: SetFn, get: GetFn, force = false): void {
     if (!cur.stays.length) return;
     if (cur.manualEdits || cur.step !== 'setup') reschedule(set, get);
     else runReplan(set, get, {});
-    set({ travelReal: realNow(tripStateOf(get())) });
-  });
+    set(travelFlags(get().plan));
+  }, () => legsOfPlan(get().plan));
 }
 
 // ───────── planning ─────────
@@ -232,6 +237,7 @@ function runReplan(set: SetFn, get: GetFn, patch: Partial<TripFields>): void {
   const days = (patch.settings ?? cur.settings).days;
   const stays = clampStays(patch.stays ?? cur.stays, days);
   const places = tripPlaces({ ...cur, assignments: patch.assignments ?? cur.assignments, leftover: patch.leftover ?? cur.leftover });
+  const hold = patch.hold ?? cur.hold;
   const settings = priced(patch.settings ?? cur.settings, stays, cur.places);
   if (!stays.length) {
     set({ ...patch, stays, settings, plan: null, assignments: [], leftover: [], hold: [], manualEdits: false });
@@ -244,7 +250,7 @@ function runReplan(set: SetFn, get: GetFn, patch: Partial<TripFields>): void {
     assignments: patch.assignments ?? cur.assignments,
     leftover: patch.leftover ?? cur.leftover,
     dwellOverrides: patch.dwellOverrides ?? cur.dwellOverrides,
-    hold: [],
+    hold,
   };
   const plan = getEngine().replan(ts);
   set({
@@ -255,9 +261,10 @@ function runReplan(set: SetFn, get: GetFn, patch: Partial<TripFields>): void {
     plan,
     assignments: plan.assignments,
     leftover: plan.leftover,
-    hold: [],
+    // held places stay held while they are in "didn't fit"; a place that was moved into a day is free
+    hold: hold.filter((id) => plan.leftover.includes(id)),
     manualEdits: false,
-    travelReal: realNow(ts),
+    ...travelFlags(plan),
   });
   startRefine(set, get);
   askRates(set, get);
@@ -274,8 +281,9 @@ function reschedule(set: SetFn, get: GetFn, manual = false, arrangement?: { assi
     plan,
     assignments: plan.assignments,
     leftover: plan.leftover,
+    hold: cur.hold.filter((id) => plan.leftover.includes(id)),
     ...(manual ? { manualEdits: true } : {}),
-    travelReal: realNow(ts),
+    ...travelFlags(plan),
   });
 }
 
@@ -304,7 +312,7 @@ export function createTripSlice(set: SetFn, get: GetFn): TripActions {
     let arr = arrOf(s);
     for (const id of placed) if (id) arr = getEngine().removePlace(arr, id);
     if (OFF_TRIP_STEPS.has(s.step)) {
-      set({ stays, ...arr, ...extra, plan: null, travelReal: false });
+      set({ stays, ...arr, ...extra, plan: null, travelReal: false, travelPartial: false });
       return;
     }
     runReplan(set, get, { stays, ...arr, ...extra });
@@ -319,7 +327,8 @@ export function createTripSlice(set: SetFn, get: GetFn): TripActions {
       if (s.stays.length && s.scopeKey !== key && s.scopeKey) {
         // the selection moved on: keep stays, locks and every assignment that is still valid
         const r = reconcileScope(s);
-        const hold = [...new Set([...s.hold.filter((id) => r.leftover.includes(id)), ...r.added])];
+        const byId = new Map(s.places.map((x) => [x.id, x]));
+        const hold = [...new Set([...s.hold.filter((id) => r.leftover.includes(id)), ...r.added.filter((id) => byId.get(id)?.source === 'discover')])];
         const patchTo = { scopeKey: key, assignments: r.assignments, leftover: r.leftover, hold };
         if (s.manualEdits) {
           set(patchTo);
@@ -360,8 +369,8 @@ export function createTripSlice(set: SetFn, get: GetFn): TripActions {
       runReplan(set, get, { settings: { ...s.settings, days }, ...arr });
     },
     setStartDate: (startDate) => patch({ startDate }),
-    setLeaveTime: (leaveTime) => patch({ leaveTime }),
-    setBackBy: (backBy) => patch({ backBy }),
+    setLeaveTime: (leaveTime) => patch({ leaveTime, backBy: fitWindow(leaveTime, get().settings.backBy).backBy }),
+    setBackBy: (backBy) => patch({ backBy: fitWindow(get().settings.leaveTime, backBy).backBy }),
     setWalkLimit: (walkLimitMin) => patch({ walkLimitMin }),
     setPace: (pace) => patch({ pace }),
     setMealBreaks: (mealBreaks) => patch({ mealBreaks }),
@@ -484,14 +493,23 @@ export function createTripSlice(set: SetFn, get: GetFn): TripActions {
       const plan = getEngine().tidy(tripStateOf(s), day);
       set({ plan, assignments: plan.assignments, leftover: plan.leftover, manualEdits: true });
     },
-    replanNow: () => runReplan(set, get, {}),
+    // the explicit "Re-plan": placed again from scratch, so places held in "didn't fit" are scheduled too
+    replanNow: () => runReplan(set, get, { hold: [] }),
 
     addDiscovered: (place) => {
       const s = get();
       if (!place.coords || s.places.some((p) => p.id === place.id)) return;
       const before = scopeKeyOf(s);
-      const added: Place = { ...place, source: 'discover' };
-      const cities = { ...s.cities, [`${place.countryCode ?? '??'}|${place.city ?? 'Elsewhere'}`]: true };
+      // clipped to the limits a saved trip enforces, so one odd provider record can never make a trip unreadable
+      const clip = (v: string | undefined, n: number): string | undefined => (v === undefined ? v : v.slice(0, n));
+      const added: Place = { ...place, name: place.name.slice(0, 200), source: 'discover' };
+      if (added.address) added.address = clip(added.address, 300)!;
+      if (added.city) added.city = clip(added.city, 120)!;
+      if (added.region) added.region = clip(added.region, 120)!;
+      // membership is explicit (source === 'discover', see selectors.isAdded): no country/type/city selection is touched,
+      // except that the city chip of an already selected country shows as selected
+      const key = `${place.countryCode ?? '??'}|${place.city ?? 'Elsewhere'}`;
+      const cities = s.countries[place.countryCode ?? '??'] ? { ...s.cities, [key]: true } : s.cities;
       set({ places: [...s.places, added], cities });
       const now = get();
       if (now.scopeKey === before) set({ scopeKey: scopeKeyOf(now) });

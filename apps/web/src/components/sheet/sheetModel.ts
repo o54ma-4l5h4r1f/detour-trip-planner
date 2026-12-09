@@ -1,5 +1,6 @@
 import { CATEGORY_LABEL, type Category, type LatLng, type Place, type WeeklyHours } from '@detour/shared';
 import { isIndoor, type PlaceDetails } from '@detour/providers';
+import { safeHttpUrl } from '../../lib/safeUrl';
 import { seedOfCandidate, type PhotoSeed } from '../../services/places';
 
 /** What the detail sheet shows: a nearby result or a saved/added place, in one shape. */
@@ -40,8 +41,7 @@ export const priceLabel = (p: number): string => (p ? '$'.repeat(p) : 'Free');
 export const safeUrl = (u: string | undefined): string | null => {
   if (!u) return null;
   try {
-    const x = new URL(/^https?:\/\//i.test(u) ? u : `https://${u}`);
-    return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : null;
+    return safeHttpUrl(/^https?:\/\//i.test(u) ? u : `https://${u}`) ?? null;
   } catch {
     return null;
   }

@@ -71,13 +71,14 @@ export function ImportScreen() {
             <li>
               <i>03</i>
               <span>
-                Unzip and drop <b>Saved Places.json</b> here. It never leaves your browser.
+                Unzip and drop <b>Saved Places.json</b> here. The file is read in your browser and never uploaded.
               </span>
             </li>
           </ol>
           <p className="mute">
-            To add place types, opening hours, photos and routes, place names and coordinates are sent to public map services
-            (OpenStreetMap, Wikipedia).{' '}
+            To add place types, opening hours and photos, Detour sends the names and coordinates of the places <b>you select</b>{' '}
+            to public map services (OpenStreetMap, Wikipedia); routes, weather and exchange rates only get coordinates or a
+            currency. You can turn this off in the Trip menu.{' '}
             <a href="https://github.com/o54ma-4l5h4r1f/detour-trip-planner#privacy" target="_blank" rel="noopener">
               Details
             </a>

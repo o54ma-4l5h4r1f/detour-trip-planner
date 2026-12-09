@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { getEnricher } from '../services/enrichRuntime';
+import { safeHttpUrl } from '../lib/safeUrl';
 import { useStore } from '../state/store';
 
 export function UnresolvedNotice() {
   const unresolved = useStore((s) => s.unresolved);
-  const found = useStore((s) => s.places.filter((p) => p.coordsSource === 'lookup').length);
+  const found = useStore((s) => s.places.filter((p) => p.coordsSource === 'lookup' && p.source !== 'discover').length);
   const [open, setOpen] = useState(false);
+  const canLook = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
   if (!unresolved.length && !found) return null;
   return (
     <div className="note">
@@ -17,6 +20,19 @@ export function UnresolvedNotice() {
         ', so they aren’t on the map yet.'
       )}{' '}
       {unresolved.length > 0 && (
+        <>
+          <button
+            type="button"
+            className="link"
+            disabled={!canLook}
+            title={canLook ? 'Sends these names to OpenStreetMap (Nominatim) to find a position' : 'Online lookups are off (Trip menu)'}
+            onClick={() => getEnricher().requestResolve()}
+          >
+            Find these on the map
+          </button>{' '}
+        </>
+      )}
+      {unresolved.length > 0 && (
         <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Hide' : 'Show'}
         </button>
@@ -26,9 +42,14 @@ export function UnresolvedNotice() {
           {unresolved.map((p) => (
             <li key={p.id}>
               <span>{p.name}</span>
-              <a href={p.mapsUrl} target="_blank" rel="noopener">
-                Open in Google Maps ↗
-              </a>
+              <button type="button" className="link" disabled={!canLook} onClick={() => getEnricher().requestResolve([p.id])}>
+                Find on map
+              </button>
+              {safeHttpUrl(p.mapsUrl) && (
+                <a href={safeHttpUrl(p.mapsUrl)} target="_blank" rel="noopener noreferrer">
+                  Open in Google Maps ↗
+                </a>
+              )}
             </li>
           ))}
         </ul>

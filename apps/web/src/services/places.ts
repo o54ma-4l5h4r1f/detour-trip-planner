@@ -11,7 +11,7 @@ let provider: PlacesProvider | null = null;
  */
 export function getPlaces(): PlacesProvider {
   // own prefix and cap: big nearby responses must not evict the travel-time cache of the engine
-  return (provider ??= new CompositePlacesProvider({ cache: new SessionCache({ prefix: 'detour:osm:', maxBytes: 3_000_000 }) }));
+  return (provider ??= new CompositePlacesProvider({ cache: new SessionCache({ name: 'osm', maxBytes: 3_000_000 }) }));
 }
 
 /** Tests: inject a provider (null = back to the default). */

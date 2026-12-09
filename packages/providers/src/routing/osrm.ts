@@ -1,7 +1,8 @@
 import type { Mode, TravelMatrix } from '@detour/shared';
 import { cached, ProviderError, resolveDeps, upstreamJson, type ProviderDeps } from '../core';
-import { checkNodes, checkPoints, hashKey, lngLat, orInf, ROUTING_TTL, rowsPerCall } from './shared';
-import type { RouteResult, RoutingNode, RoutingProvider } from './types';
+import { checkNodes, checkPoints, hashKey, lngLat, NO_PAIR, orInf, packPairs, ROUTING_TTL, rowsPerCall } from './shared';
+import { MAX_MATRIX_NODES } from './types';
+import type { PairQuery, PairResult, RouteResult, RoutingNode, RoutingProvider } from './types';
 
 export const OSRM_FOOT = 'https://routing.openstreetmap.de/routed-foot';
 export const OSRM_CAR = 'https://routing.openstreetmap.de/routed-car';
@@ -88,6 +89,47 @@ export class OsrmRouting implements RoutingProvider {
       walkM: dec(walk.m),
       driveM: dec(drive.m),
     };
+  }
+
+  /** Only the asked pairs: rectangles (`sources=` x `destinations=`) of at most 400 cells over <= 60 nodes. */
+  async pairs(queries: PairQuery[]): Promise<PairResult[]> {
+    const out: PairResult[] = queries.map(() => ({ ...NO_PAIR }));
+    const plain = queries.map((q) => ({ from: q.from.id, to: q.to.id }));
+    for (const mode of ['walk', 'drive'] as const) {
+      const want = queries.flatMap((q, i) => ((mode === 'walk' ? q.walk : q.drive) && q.from.id !== q.to.id ? [i] : []));
+      for (const g of packPairs(plain, want, 400, MAX_MATRIX_NODES)) {
+        const nodes = new Map<string, RoutingNode>();
+        for (const i of g) {
+          nodes.set(queries[i]!.from.id, queries[i]!.from);
+          nodes.set(queries[i]!.to.id, queries[i]!.to);
+        }
+        const list = [...nodes.values()];
+        const at = new Map(list.map((n, k) => [n.id, k]));
+        const srcIdx = [...new Set(g.map((i) => at.get(queries[i]!.from.id)!))];
+        const dstIdx = [...new Set(g.map((i) => at.get(queries[i]!.to.id)!))];
+        const coords = list.map((n) => lngLat(n.lat, n.lng));
+        const key = await hashKey('osrmp', mode, [...srcIdx.map((k) => coords[k]!), ...dstIdx.map((k) => coords[k]!)]);
+        const grid = await cached(this.cache, key, ROUTING_TTL, async () => {
+          const path = coords.map((c) => c.join(',')).join(';');
+          const url = `${this.base(mode)}/table/v1/driving/${path}?annotations=duration,distance&sources=${srcIdx.join(';')}&destinations=${dstIdx.join(';')}`;
+          const res = await upstreamJson<OsrmTable>(this.f, 'Routing service', url);
+          const d = res.durations;
+          const m = res.distances;
+          if (res.code !== 'Ok' || !Array.isArray(d) || !Array.isArray(m) || d.length !== srcIdx.length || m.length !== srcIdx.length) {
+            throw new ProviderError(502, 'upstream_error', 'Routing service returned an invalid response');
+          }
+          return d.map((row, r) => row.map((v, c) => [v, m[r]?.[c] ?? null] as [number | null, number | null]));
+        });
+        for (const i of g) {
+          const r = srcIdx.indexOf(at.get(queries[i]!.from.id)!);
+          const c = dstIdx.indexOf(at.get(queries[i]!.to.id)!);
+          const [sec, dist] = grid[r]?.[c] ?? [null, null];
+          if (mode === 'walk') Object.assign(out[i]!, { walkSec: orInf(sec), walkM: orInf(dist) });
+          else Object.assign(out[i]!, { driveSec: orInf(sec), driveM: orInf(dist) });
+        }
+      }
+    }
+    return out;
   }
 
   async route(mode: Mode, points: [number, number][]): Promise<RouteResult> {

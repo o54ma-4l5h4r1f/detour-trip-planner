@@ -1,7 +1,8 @@
-import { MAX_MATRIX_NODES, ProviderError } from '@detour/providers';
-import type { KeyValueCache, RoutingProvider } from '@detour/providers';
+import { MAX_MATRIX_NODES, ProviderError, VALHALLA_MAX_KM } from '@detour/providers';
+import type { KeyValueCache, PairQuery, RoutingProvider } from '@detour/providers';
 import { straightLineMatrix } from '@detour/planner';
-import type { LatLng, TravelMatrix } from '@detour/shared';
+import { haversineM } from '@detour/shared';
+import type { LatLng, Mode, TravelMatrix } from '@detour/shared';
 import type { EngineNode } from './planInput';
 
 /** [walkSec, driveSec, walkM, driveM]; null = the router had no finite value. */
@@ -43,6 +44,62 @@ export interface RefineResult {
   complete: boolean;
 }
 
+/** A leg of the current plan: the pair and the mode it is timed in. */
+export interface PlanLeg {
+  fromId: string;
+  toId: string;
+  mode: Mode;
+}
+
+/** Every leg shown in a plan: stops' incoming legs and each day's way back. */
+export function legsOfPlan(plan: { days: Array<{ stops: Array<{ legIn: PlanLeg }>; legBack: PlanLeg }> } | null): PlanLeg[] {
+  if (!plan) return [];
+  return plan.days.flatMap((d) => [...d.stops.map((s) => s.legIn), d.legBack]).filter((l) => l.fromId !== l.toId);
+}
+
+export interface RefinePlanOptions {
+  /** The legs of the plan as it is right now; asked again before every batch (the plan may have changed). */
+  legs: () => PlanLeg[];
+  /** Walking limit of the trip: walking is never requested beyond what it could ever allow. */
+  walkLimitMin: number;
+  /** Nearest neighbours per node in the background stage (default 6). */
+  k?: number;
+  signal?: AbortSignal;
+  /** Called after a batch that taught the store new cells. */
+  onBatch?: (stage: 'plan' | 'neighbours', added: number) => void;
+}
+
+/** Pairs per provider call. The provider packs them into its own request size limits. */
+const PAIRS_PER_CALL = 60;
+/** Upper bound of walking speed used to rule out walks that could never fit the limit (km/h). */
+const FASTEST_WALK_KMH = 6;
+/** Pairs per background batch (each batch may trigger a re-time of the plan). */
+const NEIGHBOUR_BATCH = 150;
+/** Cells learned in the background before the plan is re-timed with them. */
+const NEIGHBOUR_NOTIFY = 400;
+/** Drive requests beyond this straight-line distance are never made (the router's own cap). */
+const MAX_DRIVE_KM = VALHALLA_MAX_KM.drive;
+
+/** Rank of each point along a Z-order curve over their bounding box (keeps nearby points adjacent). */
+function curveRank(pts: LatLng[]): number[] {
+  if (!pts.length) return [];
+  const la = Math.min(...pts.map((p) => p.lat));
+  const lo = Math.min(...pts.map((p) => p.lng));
+  const sp = Math.max(Math.max(...pts.map((p) => p.lat)) - la, Math.max(...pts.map((p) => p.lng)) - lo) || 1;
+  const spread = (v: number): number => {
+    let x = v & 0xffff;
+    x = (x | (x << 8)) & 0x00ff00ff;
+    x = (x | (x << 4)) & 0x0f0f0f0f;
+    x = (x | (x << 2)) & 0x33333333;
+    return (x | (x << 1)) & 0x55555555;
+  };
+  const key = pts.map((p) => (spread(Math.floor(((p.lat - la) / sp) * 65535)) | (spread(Math.floor(((p.lng - lo) / sp) * 65535)) << 1)) >>> 0);
+  const order = pts.map((_, i) => i).sort((x, y) => key[x]! - key[y]!);
+  const rank = new Array<number>(pts.length);
+  order.forEach((i, r) => (rank[i] = r));
+  return rank;
+}
+
 const abortError = (): Error => {
   const e = new Error('Aborted');
   e.name = 'AbortError';
@@ -63,6 +120,9 @@ export class TravelStore {
   private hydrated = new Set<string>();
   private keyOf = new Map<string, string>();
   private blockedUntil = 0;
+  /** `a|b` pairs a walk / a drive was requested for in this session (a null answer is then final). */
+  private walkAsked = new Set<string>();
+  private driveAsked = new Set<string>();
   private maxNodes: number;
   private retries: number;
   private backoffMs: number;
@@ -107,6 +167,8 @@ export class TravelStore {
         if (fin(c[1])) m.driveSec[i]![j] = c[1];
         if (fin(c[2])) m.walkM[i]![j] = c[2];
         if (fin(c[3])) m.driveM[i]![j] = c[3];
+        // asked for a walk and the router has none (but can drive): the planner must not walk it
+        if (!fin(c[0]) && fin(c[1]) && this.walkAsked.has(`${keys[i]!}|${keys[j]!}`)) m.walkSec[i]![j] = Number.POSITIVE_INFINITY;
       }
     }
     return m;
@@ -119,6 +181,24 @@ export class TravelStore {
     if (a === undefined || b === undefined) return false;
     if (a === b) return true;
     return this.rows.get(a)?.has(b) ?? false;
+  }
+
+  /** Real (router) value for the pair in `mode`? A leg shown from the estimate is not. */
+  isRealLeg(aId: string, bId: string, mode: Mode): boolean {
+    const a = this.keyOf.get(aId);
+    const b = this.keyOf.get(bId);
+    if (a === undefined || b === undefined) return false;
+    if (a === b) return true;
+    const c = this.rows.get(a)?.get(b);
+    return !!c && fin(mode === 'walk' ? c[0] : c[1]);
+  }
+
+  /** How many of `legs` come from the router: all / some / none. */
+  legsState(legs: PlanLeg[]): 'real' | 'partial' | 'estimated' {
+    const legs2 = legs.filter((l) => l.fromId !== l.toId);
+    if (!legs2.length) return 'estimated';
+    const real = legs2.filter((l) => this.isRealLeg(l.fromId, l.toId, l.mode)).length;
+    return real === legs2.length ? 'real' : real > 0 ? 'partial' : 'estimated';
   }
 
   /** Number of pairs among `nodes` still estimated. */
@@ -152,6 +232,208 @@ export class TravelStore {
     }
     const matrix = this.best(nodes);
     return { matrix, added, complete: this.missingCount(nodes) === 0 };
+  }
+
+  /**
+   * Proportional refinement. Instead of the full N x N grid:
+   *  1. the legs of the current plan (a handful of pairs), asked again before every batch,
+   *  2. then each node's k nearest neighbours and the stays, nearest first, in batches.
+   * Walking is only requested for pairs a walk of the trip's limit could cover; pairs beyond the
+   * router's distance cap are never requested and keep their estimate. Needs `routing.pairs`.
+   */
+  async refinePlan(nodes: EngineNode[], opts: RefinePlanOptions): Promise<RefineResult> {
+    this.remember(nodes);
+    const signal = opts.signal;
+    if (signal?.aborted) throw abortError();
+    const rep = new Map<string, LatLng>();
+    for (const n of nodes) if (!rep.has(coordKey5(n.coords))) rep.set(coordKey5(n.coords), n.coords);
+    let added = await this.hydrate([...rep.keys()]);
+    if (signal?.aborted) throw abortError();
+    const keyOfId = (id: string): string | undefined => this.keyOf.get(id);
+    const walkKm = (opts.walkLimitMin / 60) * FASTEST_WALK_KMH;
+
+    const wants = (a: string, b: string, walk: boolean, drive: boolean): { walk: boolean; drive: boolean } => {
+      const A = rep.get(a);
+      const B = rep.get(b);
+      if (!A || !B || a === b) return { walk: false, drive: false };
+      const km = haversineM(A, B) / 1000;
+      const c = this.rows.get(a)?.get(b);
+      const pk = `${a}|${b}`;
+      return {
+        walk: walk && km <= walkKm && !fin(c?.[0]) && !this.walkAsked.has(pk),
+        drive: drive && km <= MAX_DRIVE_KM && !fin(c?.[1]) && !this.driveAsked.has(pk),
+      };
+    };
+
+    // background queue in priority tiers: pairs with a stay, then each node's 3 nearest, then the rest of
+    // its k nearest. Inside a tier pairs are ordered along a space-filling curve (source, then target) so
+    // that a provider rectangle (sources x targets) is filled with pairs that share both ends.
+    const k = opts.k ?? 6;
+    const keys = [...rep.keys()];
+    const stayKeys = new Set(nodes.filter((n) => n.id.startsWith('stay:')).map((n) => coordKey5(n.coords)));
+    const rank = curveRank(keys.map((x) => rep.get(x)!));
+    const rankOf = new Map(keys.map((x, i) => [x, rank[i]!]));
+    const tierOf = new Map<string, number>();
+    const enqueue = (a: string, b: string, tier: number): void => {
+      if (a === b) return;
+      const pk = `${a}|${b}`;
+      const t = Math.min(tier, tierOf.get(pk) ?? 9);
+      tierOf.set(pk, t);
+    };
+    for (const a of keys) {
+      const near = keys
+        .filter((b) => b !== a)
+        .map((b) => ({ b, d: haversineM(rep.get(a)!, rep.get(b)!) }))
+        .sort((x, y) => x.d - y.d);
+      near.slice(0, k).forEach(({ b }, r) => {
+        const t = stayKeys.has(a) || stayKeys.has(b) ? 0 : r < 3 ? 1 : 2;
+        enqueue(a, b, t);
+        enqueue(b, a, t);
+      });
+      if (stayKeys.has(a)) {
+        for (const { b } of near.slice(0, Math.max(k, 10))) {
+          enqueue(a, b, 0);
+          enqueue(b, a, 0);
+        }
+      }
+    }
+    const queue = [...tierOf.entries()].map(([pk, tier]) => {
+      const [a, b] = pk.split('|') as [string, string];
+      return { a, b, tier };
+    });
+    queue.sort((x, y) => x.tier - y.tier || rankOf.get(x.a)! - rankOf.get(y.a)! || rankOf.get(x.b)! - rankOf.get(y.b)!);
+    let qi = 0;
+    let unannounced = 0;
+
+    const batch = async (stage: 'plan' | 'neighbours', list: Array<{ a: string; b: string; walk: boolean; drive: boolean }>): Promise<boolean> => {
+      for (let i = 0; i < list.length; i += PAIRS_PER_CALL) {
+        const part = list.slice(i, i + PAIRS_PER_CALL);
+        const q: PairQuery[] = part.map((p) => ({
+          from: { id: p.a, lat: rep.get(p.a)!.lat, lng: rep.get(p.a)!.lng },
+          to: { id: p.b, lat: rep.get(p.b)!.lat, lng: rep.get(p.b)!.lng },
+          walk: p.walk,
+          drive: p.drive,
+        }));
+        if (signal?.aborted) throw abortError();
+        if (this.now() < this.blockedUntil) return false;
+        const res = await this.requestPairs(q, signal);
+        if (res === 'blocked') return false;
+        // asked once per session: a null answer (or a refused request) is final, never re-asked
+        for (const p of part) {
+          if (p.walk) this.walkAsked.add(`${p.a}|${p.b}`);
+          if (p.drive) this.driveAsked.add(`${p.a}|${p.b}`);
+        }
+        let n = 0;
+        if (res !== 'skip') {
+          const touched = new Set<string>();
+          res.forEach((r, j) => {
+            const p = part[j]!;
+            let row = this.rows.get(p.a);
+            if (!row) this.rows.set(p.a, (row = new Map()));
+            const old = row.get(p.b);
+            const cell: Cell = old ? [...old] : [null, null, null, null];
+            const pk = `${p.a}|${p.b}`;
+            if (p.walk) {
+              this.walkAsked.add(pk);
+              if (fin(r.walkSec)) {
+                cell[0] = r.walkSec;
+                cell[2] = fin(r.walkM) ? r.walkM : null;
+                n++;
+              }
+            }
+            if (p.drive) {
+              this.driveAsked.add(pk);
+              if (fin(r.driveSec)) {
+                cell[1] = r.driveSec;
+                cell[3] = fin(r.driveM) ? r.driveM : null;
+                n++;
+              }
+            }
+            row.set(p.b, cell);
+            touched.add(p.a);
+          });
+          await this.persist(touched);
+        }
+        added += n;
+        if (n > 0) {
+          if (stage === 'plan') opts.onBatch?.(stage, n);
+          else {
+            // background batches re-time the plan only now and then: it must not keep changing under the user
+            unannounced += n;
+            if (unannounced >= NEIGHBOUR_NOTIFY) {
+              opts.onBatch?.(stage, unannounced);
+              unannounced = 0;
+            }
+          }
+        }
+      }
+      return true;
+    };
+
+    for (let guard = 0; guard < 10_000; guard++) {
+      if (signal?.aborted) throw abortError();
+      if (this.now() < this.blockedUntil) break;
+      // 1. legs of the plan as it is now
+      const planList: Array<{ a: string; b: string; walk: boolean; drive: boolean }> = [];
+      const seen = new Set<string>();
+      for (const l of opts.legs()) {
+        const a = keyOfId(l.fromId);
+        const b = keyOfId(l.toId);
+        if (a === undefined || b === undefined || seen.has(`${a}|${b}`)) continue;
+        seen.add(`${a}|${b}`);
+        const w = wants(a, b, l.mode === 'walk', l.mode === 'drive');
+        if (w.walk || w.drive) planList.push({ a, b, ...w });
+      }
+      if (planList.length) {
+        if (!(await batch('plan', planList))) break;
+        continue;
+      }
+      // 2. background: next batch of neighbour pairs
+      const list: Array<{ a: string; b: string; walk: boolean; drive: boolean }> = [];
+      while (qi < queue.length && list.length < NEIGHBOUR_BATCH) {
+        const { a, b } = queue[qi++]!;
+        const w = wants(a, b, true, true);
+        if (w.walk || w.drive) list.push({ a, b, ...w });
+      }
+      if (!list.length) break;
+      if (!(await batch('neighbours', list))) break;
+    }
+    if (unannounced > 0) opts.onBatch?.('neighbours', unannounced);
+    return { matrix: this.best(nodes), added, complete: this.missingCount(nodes) === 0 };
+  }
+
+  private async requestPairs(q: PairQuery[], signal?: AbortSignal): Promise<Awaited<ReturnType<NonNullable<RoutingProvider['pairs']>>> | 'blocked' | 'skip'> {
+    const fn = this.routing.pairs?.bind(this.routing);
+    if (!fn) return 'skip';
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw abortError();
+      try {
+        this.calls++;
+        return await this.raceAbort(fn(q), signal);
+      } catch (e) {
+        if (isAbortError(e)) throw e;
+        if (e instanceof ProviderError && e.status >= 400 && e.status < 500 && e.status !== 429) return 'skip';
+        if (attempt >= this.retries) {
+          this.blockedUntil = this.now() + this.cooldownMs;
+          return 'blocked';
+        }
+        await this.raceAbort(this.sleep(this.backoffMs * 2 ** attempt), signal);
+      }
+    }
+  }
+
+  private async persist(touched: Iterable<string>): Promise<void> {
+    const cache = this.cache;
+    if (!cache) return;
+    for (const a of touched) {
+      const obj: Record<string, Cell> = {};
+      for (const [b, c] of this.rows.get(a)!) obj[b] = c;
+      try {
+        await cache.put(`tm:${a}`, JSON.stringify(obj), CELL_TTL_SEC);
+      } catch {
+        /* persistence is best effort */
+      }
+    }
   }
 
   // ───────────── internals ─────────────

@@ -28,7 +28,7 @@ export function StopRow({
   const onKey = (e: KeyboardEvent<HTMLElement>): void => {
     if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
-      focus(place.id);
+      focus(place.id, true);
     }
   };
   return (

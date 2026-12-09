@@ -7,6 +7,7 @@ import { DiscoverScreen } from './screens/discover/DiscoverScreen';
 import { SetupScreen } from './screens/SetupScreen';
 import { PlanScreen } from './screens/plan/PlanScreen';
 import { PickBar } from './components/PickBar';
+import { PersistNote } from './components/PersistNote';
 import { selectScope } from './state/selectors';
 import { STEPS, useStore, type Step } from './state/store';
 import { syntheticPlaces } from './lib/synthetic';
@@ -14,6 +15,11 @@ import { disablePersistence } from './state/persist';
 import { checkShareHash } from './services/shareIntake';
 
 const isStep = (v: string): v is Step => STEPS.some((s) => s.key === v);
+
+function skipToMap(e: { preventDefault(): void }): void {
+  e.preventDefault();
+  document.getElementById('map')?.focus();
+}
 
 export function App() {
   const { step, theme, hydrated, places, setStep } = useStore();
@@ -59,14 +65,19 @@ export function App() {
   const effective: Step = places.length === 0 ? 'import' : noScope ? 'explore' : step;
   return (
     <>
-      <MapView />
+      <a href="#map" className="skip" onClick={skipToMap}>
+        Skip to map
+      </a>
       <TopBar />
       <PickBar />
+      <PersistNote />
       {effective === 'import' && <ImportScreen />}
       {effective === 'explore' && <ExploreScreen />}
       {effective === 'setup' && <SetupScreen />}
       {effective === 'discover' && <DiscoverScreen />}
       {effective === 'plan' && <PlanScreen />}
+      {/* last in the DOM: top bar, panel and sheet come before the map in Tab order */}
+      <MapView />
     </>
   );
 }

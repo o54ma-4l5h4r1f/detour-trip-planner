@@ -51,12 +51,21 @@ export {
   typesToCategory,
   type GoogleOptions,
 } from './places/google';
-export { MAX_MATRIX_NODES, MAX_ROUTE_POINTS, type RouteResult, type RoutingNode, type RoutingProvider } from './routing/types';
+export {
+  MAX_MATRIX_NODES,
+  MAX_ROUTE_POINTS,
+  type PairQuery,
+  type PairResult,
+  type RouteResult,
+  type RoutingNode,
+  type RoutingProvider,
+} from './routing/types';
 export { ORS_BASE, OrsRouting, type OrsOptions } from './routing/ors';
 export { OSRM_CAR, OSRM_FOOT, OsrmRouting, type OsrmOptions } from './routing/osrm';
 export {
   decodePolyline,
   VALHALLA_BASE,
+  VALHALLA_MAX_KM,
   VALHALLA_MAX_PAIRS,
   ValhallaRouting,
   type ValhallaOptions,

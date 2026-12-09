@@ -12,6 +12,9 @@ export interface StorageLike {
 export interface SessionCacheOptions {
   /** Defaults to globalThis.sessionStorage; when unavailable the cache is a silent no-op. */
   storage?: StorageLike | null;
+  /** Cache name: keys live under `detour:c:<name>:` (letters, digits, dashes). Every cache needs its own. */
+  name?: string;
+  /** Raw key prefix (tests). Prefer `name`; it must end with ':' and never be a bare `detour:`. */
   prefix?: string;
   /** Total size cap in characters (about bytes for ASCII). Default 3 MB. */
   maxBytes?: number;
@@ -26,6 +29,23 @@ interface Entry {
   /** Written at, ms epoch (eviction order). */
   t: number;
 }
+
+/** Every cache entry of the app lives under this namespace; app state, flags and the theme never do. */
+export const CACHE_NS = 'detour:c:';
+/** Keys that are never cache entries, even when they look like one. */
+const NOT_CACHE = ['detour:state:', CACHE_NS];
+
+const prefixOf = (opts: SessionCacheOptions): string => {
+  if (opts.prefix !== undefined) {
+    if (!opts.prefix.endsWith(':') || opts.prefix === 'detour:' || opts.prefix === CACHE_NS || 'detour:state:'.startsWith(opts.prefix)) {
+      throw new Error(`SessionCache prefix ${opts.prefix} would overlap app state`);
+    }
+    return opts.prefix;
+  }
+  const name = opts.name ?? 'default';
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`SessionCache name ${name} is not valid`);
+  return `${CACHE_NS}${name}:`;
+};
 
 const defaultStorage = (): StorageLike | null => {
   try {
@@ -52,7 +72,7 @@ export class SessionCache implements KeyValueCache {
 
   constructor(opts: SessionCacheOptions = {}) {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
-    this.prefix = opts.prefix ?? 'detour:';
+    this.prefix = prefixOf(opts);
     this.maxBytes = opts.maxBytes ?? 3_000_000;
     this.now = opts.now ?? Date.now;
   }
@@ -171,4 +191,69 @@ export class SessionCache implements KeyValueCache {
       /* keep evicting */
     }
   }
+}
+
+const storageOf = (storage?: StorageLike | null): StorageLike | null => (storage === undefined ? defaultStorage() : storage);
+
+const keysOf = (st: StorageLike): string[] => {
+  const keys: string[] = [];
+  for (let i = 0; i < st.length; i++) {
+    const k = st.key(i);
+    if (k) keys.push(k);
+  }
+  return keys;
+};
+
+const entryOf = (raw: string | null): Entry | null => {
+  if (raw === null) return null;
+  try {
+    const e = JSON.parse(raw) as Partial<Entry> | null;
+    return e && typeof e === 'object' && typeof e.v === 'string' && typeof e.e === 'number' ? { v: e.v, e: e.e, t: typeof e.t === 'number' ? e.t : 0 } : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Remove cache entries of the OLD scheme (a bare `detour:` prefix, `detour:osm:`, `detour:geo:`, ...) once.
+ * Only keys that parse as a cache entry are removed, and `detour:state:*` and `detour:c:*` are never touched:
+ * the saved trip, the lookup flags and the theme survive. Returns how many entries were removed.
+ */
+export function purgeLegacyCaches(storage?: StorageLike | null): number {
+  const st = storageOf(storage);
+  if (!st) return 0;
+  let n = 0;
+  try {
+    for (const k of keysOf(st)) {
+      if (!k.startsWith('detour:') || NOT_CACHE.some((p) => k.startsWith(p))) continue;
+      if (entryOf(st.getItem(k))) {
+        st.removeItem(k);
+        n++;
+      }
+    }
+  } catch {
+    /* storage unusable */
+  }
+  return n;
+}
+
+/** Evict every cache entry (`detour:c:*`), oldest first, until `enough()` says stop. Used when a write hits the quota. */
+export function evictCaches(storage?: StorageLike | null, enough: () => boolean = () => false): number {
+  const st = storageOf(storage);
+  if (!st) return 0;
+  let n = 0;
+  try {
+    const rows = keysOf(st)
+      .filter((k) => k.startsWith(CACHE_NS))
+      .map((k) => ({ k, t: entryOf(st.getItem(k))?.t ?? 0 }))
+      .sort((a, b) => a.t - b.t);
+    for (const r of rows) {
+      if (enough()) break;
+      st.removeItem(r.k);
+      n++;
+    }
+  } catch {
+    /* ignore */
+  }
+  return n;
 }

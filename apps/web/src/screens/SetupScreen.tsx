@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { fmtTime, type Settings } from '@detour/shared';
 import { formatMoney } from '../engine';
 import { MAX_DAYS, MIN_DAYS } from '../lib/constants';
-import { currencySymbol, parseTime } from '../lib/format';
+import { currencySymbol, fitWindow, parseTime, type WindowNote } from '../lib/format';
 import { selectScope } from '../state/selectors';
 import { useStore } from '../state/store';
 import { EnrichStatus } from '../components/EnrichStatus';
@@ -22,6 +22,7 @@ function Live() {
   const days = useStore((s) => s.settings.days);
   const currency = useStore((s) => s.settings.currency);
   const travelReal = useStore((s) => s.travelReal);
+  const travelPartial = useStore((s) => s.travelPartial);
   if (!plan) return null;
   const n = plan.totals.stops;
   const left = plan.leftover.length;
@@ -38,7 +39,7 @@ function Live() {
         </p>
       </div>
       <div className="mute travel-note" id="travel-note" data-real={travelReal}>
-        {travelReal ? 'Travel times: real road times' : 'Travel times: estimated'}
+        {travelReal ? 'Travel times: real road times' : travelPartial ? 'Travel times: partly estimated' : 'Travel times: estimated'}
       </div>
     </>
   );
@@ -47,6 +48,7 @@ function Live() {
 export function SetupScreen() {
   const s = useStore();
   const { settings, stays, pick, places, countries, cities, cats } = s;
+  const [note, setNote] = useState<WindowNote>(null);
   const scope = useMemo(() => selectScope({ places, countries, cities, cats }), [places, countries, cities, cats]);
   const cityNames = useMemo(() => [...new Set(scope.map((p) => p.city).filter((c): c is string => !!c))], [scope]);
   const stayCities = useMemo(() => stays.map((st) => stayCity(st, places)), [stays, places]);
@@ -109,7 +111,9 @@ export function SetupScreen() {
                 value={fmtTime(settings.leaveTime)}
                 onChange={(e) => {
                   const m = parseTime(e.target.value);
-                  if (m !== null) s.setLeaveTime(m);
+                  if (m === null) return;
+                  setNote(fitWindow(m, settings.backBy).note);
+                  s.setLeaveTime(m);
                 }}
               />
             </div>
@@ -123,9 +127,16 @@ export function SetupScreen() {
                 value={fmtTime(settings.backBy)}
                 onChange={(e) => {
                   const m = parseTime(e.target.value);
-                  if (m !== null) s.setBackBy(m);
+                  if (m === null) return;
+                  setNote(fitWindow(settings.leaveTime, m).note);
+                  s.setBackBy(m);
                 }}
               />
+              <div className="mute" style={{ fontSize: 12, minHeight: 18 }} data-testid="backby-note" aria-live="polite">
+                {settings.backBy >= 1440 && <span className="tag">next day</span>}{' '}
+                {note === 'min' && 'The day is at least 1 hour long.'}
+                {note === 'next-day' && 'Earlier than leaving, so this is the next day.'}
+              </div>
             </div>
           </div>
           <label className="lbl" htmlFor="set-walk">
@@ -217,7 +228,11 @@ export function SetupScreen() {
                     Move
                   </button>
                   {i > 0 && (
-                    <button type="button" className="link" aria-label={`Remove stay ${i + 1}: ${st.name}`} onClick={() => s.removeStay(i)}>
+                    <button type="button" className="link" aria-label={`Remove stay ${i + 1}: ${st.name}`} onClick={() => {
+                        s.removeStay(i);
+                        // the row is gone: focus the previous stay's Move button
+                        requestAnimationFrame(() => (document.querySelectorAll('[data-testid=stay-row]')[i - 1]?.querySelector<HTMLElement>('.link') ?? document.getElementById('add-stay'))?.focus());
+                      }}>
                       Remove
                     </button>
                   )}
@@ -225,8 +240,27 @@ export function SetupScreen() {
               </div>
             ))}
           </div>
+          <select
+            id="stay-at-place"
+            aria-label="Use a saved place as your stay"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) s.stayHere(e.target.value);
+            }}
+          >
+            <option value="">Use a saved place as your stay…</option>
+            {scope
+              .filter((p) => p.coords)
+              .slice(0, 400)
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </select>
           <div className="mute" style={{ fontSize: 12 }}>
-            Drag the dark square on the map, or pick any pin and choose “Stay here”.
+            Drag the dark square on the map, pick any pin and choose “Stay here”, or use the list above.
             {!canAddStay && ' Extra stays need a trip of at least 3 days.'}
           </div>
           <div className="sr-only" role="status" aria-live="polite" data-testid="stay-announce">

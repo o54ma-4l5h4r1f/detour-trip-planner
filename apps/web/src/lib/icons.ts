@@ -16,7 +16,15 @@ export const ICON_PATH: Record<Category, string> = {
   other: 'M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10zM12 9.5a1.5 1.5 0 1 0 .01 0',
 };
 
-/** Inline SVG markup (for Leaflet divIcons). */
+/** Own-property lookup: an unknown (or hostile, e.g. `__proto__`) category falls back to `other`. */
+const pathOf = (cat: unknown): string =>
+  typeof cat === 'string' && Object.prototype.hasOwnProperty.call(ICON_PATH, cat) ? ICON_PATH[cat as Category] : ICON_PATH.other;
+
+/**
+ * Inline SVG markup (for Leaflet divIcons). HTML-string sink: only the fixed path table and a number are
+ * interpolated, whatever `cat` is at runtime.
+ */
 export function iconSvg(cat: Category, size: number): string {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON_PATH[cat]}"/></svg>`;
+  const n = Number.isFinite(size) ? Math.round(size) : 14;
+  return `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${pathOf(cat)}"/></svg>`;
 }

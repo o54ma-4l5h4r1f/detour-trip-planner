@@ -3,6 +3,7 @@
  * name-only lookups) into saved places. No I/O and no store access: everything here is unit-tested.
  */
 import { mapsUrlFor, type Place, type PlaceDetails, type ReverseGeocode } from '@detour/shared';
+import { safeHttpUrl } from './safeUrl';
 import { cityKey, placeCity } from '../state/selectors';
 import { unifyCityVariants } from './cities';
 
@@ -49,16 +50,7 @@ export interface EnrichOutput extends EnrichInput {
   changed: boolean;
 }
 
-/** Only plain http(s) links survive; everything else (javascript:, data:, ...) is dropped. */
-export function safeHttpUrl(u: unknown): string | undefined {
-  if (typeof u !== 'string' || u.length > 2000) return undefined;
-  try {
-    const url = new URL(u);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export { safeHttpUrl };
 
 const PHOTO_HOSTS = /^(commons|upload|[a-z]{2,3}\.wikipedia|thumb)\.wikimedia\.org$|^[a-z]{2,3}\.wikipedia\.org$/;
 /** Photos come from Wikimedia only (https). */

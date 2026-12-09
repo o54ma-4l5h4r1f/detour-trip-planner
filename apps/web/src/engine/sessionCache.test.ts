@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SessionCache } from './sessionCache';
+import { evictCaches, purgeLegacyCaches, SessionCache } from './sessionCache';
 import type { StorageLike } from './sessionCache';
 
 class FakeStorage implements StorageLike {
@@ -68,8 +68,59 @@ describe('SessionCache', () => {
 
   it('ignores corrupt entries', async () => {
     const st = new FakeStorage();
-    st.m.set('detour:bad', '{not json');
+    st.m.set('detour:c:default:bad', '{not json');
     const c = new SessionCache({ storage: st });
     expect(await c.get('bad')).toBeNull();
+  });
+
+  it('never counts, enumerates or deletes keys outside its own prefix (the saved trip survives)', async () => {
+    const st = new FakeStorage();
+    let t = 0;
+    st.m.set('detour:state:v1', JSON.stringify({ places: ['x'.repeat(300)] })); // no timestamp: used to be evicted first
+    st.m.set('detour:enrich', 'off');
+    const a = new SessionCache({ storage: st, name: 'engine', maxBytes: 400, now: () => ++t });
+    const b = new SessionCache({ storage: st, name: 'engine-2', maxBytes: 400, now: () => ++t });
+    for (const k of ['a', 'b', 'c', 'd', 'e']) await a.put(k, 'x'.repeat(80), 100);
+    await b.put('k', 'y'.repeat(80), 100);
+    expect(st.m.has('detour:state:v1')).toBe(true);
+    expect(st.m.get('detour:enrich')).toBe('off');
+    expect(await b.get('k')).not.toBeNull(); // a's eviction does not reach b
+    a.clear();
+    expect(st.m.has('detour:state:v1')).toBe(true);
+    expect(await b.get('k')).not.toBeNull();
+    expect([...st.m.keys()].filter((k) => k.startsWith('detour:c:engine:'))).toEqual([]);
+  });
+
+  it('refuses a prefix that could overlap app state', () => {
+    expect(() => new SessionCache({ storage: new FakeStorage(), prefix: 'detour:' })).toThrow();
+    expect(() => new SessionCache({ storage: new FakeStorage(), prefix: 'detour:c:' })).toThrow();
+    expect(() => new SessionCache({ storage: new FakeStorage(), name: 'a:b' })).toThrow();
+  });
+
+  it('purges old-scheme entries once, without touching state or flags', () => {
+    const st = new FakeStorage();
+    const entry = JSON.stringify({ v: 'x', e: 9e15, t: 1 });
+    st.m.set('detour:travel:1', entry);
+    st.m.set('detour:osm:2', entry);
+    st.m.set('detour:geo:3', entry);
+    st.m.set('detour:c:engine:ok', entry);
+    st.m.set('detour:state:v1', JSON.stringify({ places: [] }));
+    st.m.set('detour:state:corrupt', entry); // under state:* it is never a cache entry
+    st.m.set('detour:enrich', 'off');
+    st.m.set('detour:photos', '{}');
+    expect(purgeLegacyCaches(st)).toBe(3);
+    expect([...st.m.keys()].sort()).toEqual(['detour:c:engine:ok', 'detour:enrich', 'detour:photos', 'detour:state:corrupt', 'detour:state:v1']);
+  });
+
+  it('evictCaches removes only detour:c:* entries, oldest first', () => {
+    const st = new FakeStorage();
+    st.m.set('detour:c:a:new', JSON.stringify({ v: 'x', e: 9e15, t: 20 }));
+    st.m.set('detour:c:a:old', JSON.stringify({ v: 'x', e: 9e15, t: 10 }));
+    st.m.set('detour:state:v1', '{}');
+    let left = 1;
+    expect(evictCaches(st, () => left-- <= 0)).toBe(1);
+    expect(st.m.has('detour:c:a:old')).toBe(false);
+    expect(st.m.has('detour:c:a:new')).toBe(true);
+    expect(st.m.has('detour:state:v1')).toBe(true);
   });
 });

@@ -90,3 +90,20 @@ describe('OrsRouting', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('SECRET');
   });
 });
+
+describe('OsrmRouting.pairs', () => {
+  it('uses sources=/destinations= and returns only the asked cells', async () => {
+    const f = vi.fn(async (url: string) => {
+      const q = new URL(url).searchParams;
+      const s = q.get('sources')!.split(';').length;
+      const d = q.get('destinations')!.split(';').length;
+      const g = (v: number): number[][] => Array.from({ length: s }, () => Array<number>(d).fill(v));
+      return json({ code: 'Ok', durations: g(42), distances: g(300) });
+    });
+    const r = new OsrmRouting({ fetch: asFetch(f), cache: new MemoryCache() });
+    const out = await r.pairs([{ from: nodes[0]!, to: nodes[1]!, walk: false, drive: true }]);
+    expect(out[0]).toEqual({ walkSec: Infinity, walkM: Infinity, driveSec: 42, driveM: 300 });
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(String(f.mock.calls[0]![0])).toContain('/routed-car/table/v1/driving/11.5,48.1;11.6,48.2?annotations=duration,distance&sources=0&destinations=1');
+  });
+});

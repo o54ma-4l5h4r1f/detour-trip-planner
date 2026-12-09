@@ -432,10 +432,19 @@ describe('rule 11: missing or unreachable places', () => {
     expect(r.leftover).toEqual(['iso', 'ghost']);
   });
 
-  it('schedule moves them out of the day to leftover', () => {
+  it('schedule keeps known places and estimates their legs; unknown ids are dropped', () => {
     const r = schedule([day('ghost', 'a', 'iso', 'unknown-id')], [], input());
-    expect(ids(r)).toEqual([['a']]);
-    expect(r.leftover).toEqual(['ghost', 'iso']);
+    expect(ids(r)).toEqual([['ghost', 'a', 'iso']]);
+    expect(r.leftover).toEqual([]);
+    for (const st of r.days[0]!.stops) expect(Number.isFinite(st.legIn.durationSec)).toBe(true);
+    expect(Number.isFinite(r.days[0]!.legBack.durationSec)).toBe(true);
+  });
+
+  it('a locked day keeps places with matrix holes verbatim, timed by estimate', () => {
+    const inp = { ...input(), settings: baseSettings({ days: 2 }), previous: [lockedDay('iso', 'a', 'ghost', 'nope'), day()] };
+    const r = plan(inp);
+    expect(r.assignments[0]).toEqual(lockedDay('iso', 'a', 'ghost'));
+    expect(r.days[0]!.stops.every((s) => Number.isFinite(s.legIn.durationSec))).toBe(true);
   });
 });
 
@@ -538,5 +547,59 @@ describe('tidyDay', () => {
   it('returns assignments unchanged for an out-of-range day', () => {
     const a = [day('a')];
     expect(tidyDay(5, a, input)).toEqual(a);
+  });
+});
+
+describe('past-midnight windows', () => {
+  it('backBy at or before leaveTime means next day: no absurd lateness, nothing emptied', () => {
+    const input = lineInput([[place('a'), 1.6]], { settings: { leaveTime: 600, backBy: 60 } });
+    const p = plan(input);
+    expect(ids(p)).toEqual([['a']]);
+    expect(p.days[0]!.lateMin).toBe(0);
+    const r = schedule([day('a')], [], input);
+    expect(r.days[0]!.lateMin).toBe(0);
+    const eq = schedule([day('a')], [], lineInput([[place('a'), 1.6]], { settings: { leaveTime: 600, backBy: 600 } }));
+    expect(eq.days[0]!.lateMin).toBe(0);
+  });
+
+  it('a bar open 18:00-02:00 visited at 00:30 has no warning', () => {
+    const bar = place('bar', { hours: everyDay(H(1080, 1560)), visitMinutes: 30 });
+    const input = lineInput(
+      [
+        [place('pre', { visitMinutes: 60 }), 0.1],
+        [bar, 0.2],
+      ],
+      { settings: { leaveTime: 1405, backBy: 300, pace: 'packed' } },
+    );
+    const r = schedule([day('pre', 'bar')], [], input);
+    const st = r.days[0]!.stops[1]!;
+    expect(st.arrive).toBeGreaterThanOrEqual(1440);
+    expect(st.warnings).toEqual([]);
+    expect(r.days[0]!.lateMin).toBe(0);
+  });
+});
+
+describe('empty days are never late', () => {
+  it('no stops and no stay change: lateMin 0 even when leave >= backBy', () => {
+    const input = lineInput([], { settings: { days: 2, leaveTime: 600, backBy: 600 } });
+    const r = schedule([day(), day()], [], input);
+    expect(r.days.map((d) => d.lateMin)).toEqual([0, 0]);
+  });
+
+  it('a stay-change day with no stops is late only by its real arrival', () => {
+    const input = lineInput([], {
+      settings: { days: 3, leaveTime: 540, backBy: 545 },
+      stays: [stay('h'), stay('k', 1, { coords: { lat: 0, lng: 0.2 } })],
+    });
+    input.travel = lineMatrix([
+      [stayNodeId('h'), 0],
+      [stayNodeId('k'), 20],
+    ]);
+    const r = schedule([day(), day(), day()], [], input);
+    expect(r.days[1]!.stops).toEqual([]);
+    expect(r.days[1]!.lateMin).toBe(r.days[1]!.back - 545);
+    expect(r.days[1]!.lateMin).toBeGreaterThan(0);
+    expect(r.days[0]!.lateMin).toBe(0);
+    expect(r.days[2]!.lateMin).toBe(0);
   });
 });

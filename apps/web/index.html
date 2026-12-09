@@ -4,9 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Detour — trip planner for your saved places</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Schibsted+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <!--
+      Content-Security-Policy. Every directive is as tight as the app allows:
+      - script-src 'self': no inline scripts and no eval. The Vite build emits only <script type="module" src>.
+      - style-src 'self': no inline styles either. Leaflet and React set styles through the CSSOM (element.style),
+        which CSP allows; the app's own map markers are built with DOM APIs (map/dom.ts), never style="" markup.
+      - img-src: tiles (OpenStreetMap, OSM France, Esri) and Wikimedia photos are plain <img> requests; data: and blob:
+        cover small inlined assets and Leaflet's own images.
+      - font-src 'self': the fonts are self-hosted (@fontsource, SIL OFL), no Google Fonts.
+      - connect-src: exactly the API hosts the app calls (see README, "What is sent, and to whom"): Nominatim, the
+        Overpass mirrors, Wikipedia (any language), Wikidata, Wikimedia Commons, OSRM/Valhalla routing (FOSSGIS),
+        Open-Meteo and Frankfurter. Tile servers are images, not connections.
+      In `vite dev` the meta tag is removed (the dev server injects an inline React-refresh script); the build keeps it.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.private.coffee https://overpass.kumi.systems https://*.wikipedia.org https://www.wikidata.org https://query.wikidata.org https://commons.wikimedia.org https://routing.openstreetmap.de https://valhalla1.openstreetmap.de https://api.open-meteo.com https://archive-api.open-meteo.com https://api.frankfurter.dev; base-uri 'self'; form-action 'none'; object-src 'none'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
   </head>
   <body>
     <div id="root"></div>

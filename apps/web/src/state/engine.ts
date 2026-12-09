@@ -6,7 +6,7 @@ const rates = new Map<string, Record<string, number>>();
 export const knownRates = (base: string): Record<string, number> | undefined => rates.get(base);
 
 function createDefaultEngine(): TripEngine {
-  const cache = new SessionCache();
+  const cache = new SessionCache({ name: 'engine' });
   const fx = createFx({ cache });
   const memo = new Map<string, ReturnType<typeof fx.rates>>();
   return createTripEngine({

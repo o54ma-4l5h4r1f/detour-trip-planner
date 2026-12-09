@@ -20,7 +20,7 @@ function Row({ p }: { p: Place }) {
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
-          focus(p.id);
+          focus(p.id, true);
         }
       }}
       onMouseEnter={() => setHot(p.id)}

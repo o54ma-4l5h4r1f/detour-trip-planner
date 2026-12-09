@@ -3,6 +3,7 @@ import { CATEGORY_LABEL, type LatLng } from '@detour/shared';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { PlaceSheet } from '../../components/sheet/PlaceSheet';
 import { sheetFromCandidate, sheetFromSaved, priceLabel, wikipediaUrl } from '../../components/sheet/sheetModel';
+import { safeHttpUrl } from '../../lib/safeUrl';
 import { DiscoverLayer } from '../../map/discoverLayer';
 import { onMap } from '../../map/mapRegistry';
 import { getPlaces, resolvePhotos, seedOfCandidate } from '../../services/places';
@@ -48,7 +49,7 @@ function Thumb({ row }: { row: Row }) {
   return (
     <div className="ph th" ref={ref} data-photo={url && !bad ? 'yes' : 'no'}>
       <CategoryIcon category={row.d.category} size={20} />
-      {url && !bad && <img src={url} alt="" loading="lazy" draggable={false} onError={() => setBad(true)} />}
+      {safeHttpUrl(url) && !bad && <img src={safeHttpUrl(url)} alt="" loading="lazy" draggable={false} onError={() => setBad(true)} />}
     </div>
   );
 }
@@ -121,7 +122,8 @@ export function DiscoverScreen() {
   const invoker = useRef<HTMLElement | null>(null);
   const select = useCallback((id: string) => {
     const a = document.activeElement as HTMLElement | null;
-    if (a && !a.closest('#sheet') && a !== document.body) invoker.current = a;
+    // only a list row counts as the invoker (a map pin click leaves focus on whatever was focused before)
+    invoker.current = a && a.closest('#panel .rc') ? a : null;
     useStore.getState().selectDiscover(id);
   }, []);
   const selRow = sel ? allRows.find((r) => r.id === sel) : undefined;
@@ -231,6 +233,12 @@ export function DiscoverScreen() {
             <p>
               Around {stay?.name ?? 'your stay'}
               {city ? ` · ${city}` : ''}. Click a place for details.
+            </p>
+            <p className="mute" style={{ fontSize: 12, margin: '6px 0 0' }} data-testid="discover-disclosure">
+              Searching sends your stay’s coordinates to public map services (OpenStreetMap, Wikipedia, Wikimedia).{' '}
+              <a href={'https://github.com/o54ma-4l5h4r1f/detour-trip-planner#privacy'} target="_blank" rel="noopener noreferrer">
+                What is sent?
+              </a>
             </p>
           </div>
           <div className="pbody">
@@ -416,7 +424,7 @@ export function DiscoverScreen() {
                 const band = popularityBand(r.d.popularity);
                 const savedHere = r.saved;
                 const hot = savedHere?.id ?? r.id;
-                const wikiHref = wikipediaUrl(r.d.wikipedia);
+                const wikiHref = safeHttpUrl(wikipediaUrl(r.d.wikipedia));
                 const stayLeg = center ? legInfo(engineLeg, center, r.coords, walkLimit) : null;
                 return (
                   <div

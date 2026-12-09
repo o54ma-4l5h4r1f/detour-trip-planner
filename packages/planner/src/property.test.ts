@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanInput, PlanResult } from '@detour/shared';
 import { PACE_SLACK, plan, schedule } from './index';
-import { randomInput } from './fixtures';
+import { lcg, randomInput } from './fixtures';
 
 function checkInvariants(input: PlanInput, r: PlanResult, lockedDays: number[] = []): void {
   // every place exactly once across days ∪ leftover
@@ -112,6 +112,32 @@ describe('property checks on seeded random instances', () => {
       }
     }
     expect(unfitSeen).toBeGreaterThan(0);
+  });
+});
+
+describe('matrix holes', () => {
+  it.each(SEEDS)('seed %i: locked days identical and every known place once with random holes', (seed) => {
+    const input = randomInput(seed, 24, 3);
+    const rnd = lcg(seed * 7919);
+    for (const tbl of [input.travel.walkSec, input.travel.driveSec, input.travel.walkM, input.travel.driveM]) {
+      for (const row of tbl) {
+        for (let j = 0; j < row.length; j++) if (rnd() < 0.2) row[j] = rnd() < 0.5 ? Infinity : Number.NaN;
+      }
+    }
+    const ids = input.places.map((p) => p.id);
+    const previous = [
+      { placeIds: ids.slice(0, 6), locked: true },
+      { placeIds: [], locked: false },
+      { placeIds: [ids[6]!, 'unknown', ids[7]!], locked: true },
+    ];
+    const r = plan({ ...input, previous });
+    expect(r.assignments[0]!.placeIds).toEqual(ids.slice(0, 6));
+    expect(r.assignments[2]!.placeIds).toEqual([ids[6]!, ids[7]!]);
+    const all = [...r.assignments.flatMap((a) => a.placeIds), ...r.leftover];
+    expect(all.slice().sort()).toEqual(ids.slice().sort());
+    for (const d of r.days) for (const s of d.stops) expect(Number.isFinite(s.legIn.durationSec)).toBe(true);
+    const s = schedule(r.assignments, r.leftover, input);
+    expect(s.assignments).toEqual(r.assignments);
   });
 });
 

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTripEngine } from '../engine';
 import { fakeRouting, grid } from '../engine/testkit';
 import { setEngine } from './engine';
-import { hydrate, STORAGE_KEY } from './persist';
+import { importTrip } from '../lib/tripFile';
+import { hydrate, serializeState, STORAGE_KEY } from './persist';
 import { useStore } from './store';
 import { selectDayViews, selectPlaceDay } from './tripSelectors';
 import { resetTripRuntime } from './tripSlice';
@@ -212,29 +213,11 @@ describe('hydrate', () => {
     open();
     S().setDays(4);
     S().movePlaceTo(S().assignments[0]!.placeIds[0]!, -1);
-    const saved = {
-      places: S().places,
-      unresolved: [],
-      importStats: null,
-      countries: S().countries,
-      cities: S().cities,
-      cats: {},
-      stayCandidates: [],
-      stays: S().stays,
-      settings: S().settings,
-      assignments: S().assignments,
-      leftover: S().leftover,
-      dwellOverrides: {},
-      hold: [],
-      scopeKey: S().scopeKey,
-      manualEdits: true,
-      pinMode: 'numbers',
-      step: 'setup',
-    };
+    const saved = serializeState(S());
     const order = S().assignments.map((d) => d.placeIds);
     S().startOver();
     expect(S().plan).toBeNull();
-    const store = new Map([[STORAGE_KEY, JSON.stringify(saved)]]);
+    const store = new Map([[STORAGE_KEY, saved]]);
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: () => undefined, removeItem: () => undefined });
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
     hydrate();
@@ -319,5 +302,89 @@ describe('scope stability', () => {
     expect(S().manualEdits).toBe(true);
     expect(S().assignments[0]!.placeIds).toEqual(day0);
     expect(S().leftover).toEqual(expect.arrayContaining(['p6', 'p7']));
+  });
+});
+
+describe('places added from Discover are explicit trip members', () => {
+  const mixed = (): Place[] => places(12).map((p, i) => ({ ...p, category: i < 6 ? ('culture' as const) : ('food' as const) }));
+  const days = (): string[][] => S().assignments.map((d) => [...d.placeIds]);
+  const newSpot = (id: string, over: Partial<Place> = {}): Place => ({ ...places(1)[0]!, id, name: `Added ${id}`, coords: { lat: 40.03, lng: 10.03 }, ...over });
+  const openCulture = () => {
+    S().loadImport(mixed(), [], stats);
+    S().toggleCountry('AA');
+    S().toggleCategory('culture'); // only 'culture' is selected
+    S().setStep('setup');
+  };
+
+  it('a food place added under a culture filter stays in "Later / didn\'t fit" and is not dropped by the scope', () => {
+    openCulture();
+    const before = days();
+    S().addDiscovered(newSpot('osm:node/1', { category: 'food' }));
+    expect(days()).toEqual(before);
+    expect(S().leftover).toContain('osm:node/1');
+    expect(S().hold).toContain('osm:node/1');
+    // re-entering a trip step re-reconciles the scope: the added place is still there
+    S().setStep('explore');
+    S().setStep('setup');
+    expect([...S().assignments.flatMap((a) => a.placeIds), ...S().leftover]).toContain('osm:node/1');
+    expect(S().leftover).toContain('osm:node/1');
+  });
+
+  it('a place whose provider country is another one (BB) is a member too', () => {
+    openCulture();
+    S().addDiscovered(newSpot('osm:node/2', { countryCode: 'BB', city: 'Elsewhere' }));
+    expect(S().countries.BB).toBeUndefined(); // the selection is untouched
+    expect(S().leftover).toContain('osm:node/2');
+    S().setStep('explore');
+    S().setStep('plan');
+    expect(S().leftover).toContain('osm:node/2');
+    expect(S().plan!.leftover).toContain('osm:node/2');
+  });
+
+  it('background re-plans and setup changes keep it in "didn\'t fit"; only an explicit re-plan schedules it', () => {
+    openCulture();
+    S().addDiscovered(newSpot('osm:node/3'));
+    S().setPace('packed');
+    S().setDays(4);
+    S().setWalkLimit(40);
+    expect(S().leftover).toContain('osm:node/3');
+    expect(S().hold).toContain('osm:node/3');
+    S().setStep('plan');
+    expect(S().leftover).toContain('osm:node/3');
+    S().replanNow();
+    expect(S().hold).toEqual([]);
+    expect(S().assignments.flatMap((a) => a.placeIds)).toContain('osm:node/3');
+  });
+
+  it('moving it by hand puts it into a day and frees it', () => {
+    openCulture();
+    S().addDiscovered(newSpot('osm:node/4'));
+    S().movePlaceTo('osm:node/4', 0);
+    expect(S().assignments[0]!.placeIds).toContain('osm:node/4');
+    expect(S().hold).not.toContain('osm:node/4');
+  });
+
+  it('a trip file that holds an added place in "didn\'t fit" keeps it held', () => {
+    openCulture();
+    S().addDiscovered(newSpot('osm:node/5'));
+    const snap = JSON.parse(serializeState(S())) as unknown;
+    S().startOver();
+    const parsed = importTrip(snap);
+    S().loadTrip(parsed);
+    expect(S().hold).toContain('osm:node/5');
+    S().setPace('packed');
+    expect(S().leftover).toContain('osm:node/5');
+  });
+
+  it('enrichment changing a planned place\'s type under an active type filter does not remove it', () => {
+    openCulture();
+    const planned = S().assignments.flatMap((a) => a.placeIds)[0]!;
+    S().applyEnrichment({ details: [{ id: planned, d: { placeId: 'osm:node/9', name: 'x', address: '', coords: { lat: 40, lng: 10 }, category: 'food', providerTypes: [], rating: null, ratingCount: null, priceLevel: null, hours: null, visitMinutes: 50, photos: [], indoor: true, mapsUrl: '', resolved: true, matchConfidence: 0.95 } }] });
+    expect(S().places.find((p) => p.id === planned)?.category).toBe('food');
+    const inTrip = [...S().assignments.flatMap((a) => a.placeIds), ...S().leftover];
+    expect(inTrip).toContain(planned);
+    S().setStep('explore');
+    S().setStep('plan');
+    expect([...S().assignments.flatMap((a) => a.placeIds), ...S().leftover]).toContain(planned);
   });
 });

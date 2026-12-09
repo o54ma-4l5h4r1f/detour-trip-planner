@@ -2,6 +2,7 @@ import L from 'leaflet';
 import { isMapAlive } from './mapRegistry';
 import type { LatLng, Place } from '@detour/shared';
 import { iconSvg } from '../lib/icons';
+import { markup } from './dom';
 import { bandDots, type Row } from '../screens/discover/model';
 import { cssVar } from './createMap';
 
@@ -25,7 +26,7 @@ export interface DiscoverHandlers {
 /** At most this many candidate pills at once: the best ones in view, more as you zoom, pan or filter. */
 export const MAX_PILLS = 120;
 
-const icon = (html: string, size: number): L.DivIcon =>
+const icon = (html: string | HTMLElement, size: number): L.DivIcon =>
   L.divIcon({ className: '', html, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
 
 /** Distance ring around the stay, saved places as dots, candidates as rating / notability pills, the stay as "H". */
@@ -81,7 +82,7 @@ export class DiscoverLayer {
   private pill(r: Row, d: DiscoverDraw): { html: string; label: string } {
     const sel = d.selId === r.id || d.hotId === r.id ? ' sel' : '';
     let text = '';
-    if (d.ratings) text = r.d.rating ? r.d.rating.toFixed(1) : '';
+    if (d.ratings) text = typeof r.d.rating === 'number' && r.d.rating > 0 ? r.d.rating.toFixed(1) : ''; // numbers only reach the markup
     else text = ['', '•', '••', '•••'][bandDots(r.d.popularity)] ?? '';
     return {
       html: `<div class="cand${sel}${text ? '' : ' nb'}">${iconSvg(r.d.category, 12)}${text}</div>`,
@@ -95,8 +96,8 @@ export class DiscoverLayer {
     this.pins.clearLayers();
     this.pills = 0;
     if (!d) return;
-    const add = (at: LatLng, html: string, size: number, z: number, id: string | null, title: string, interactive = true): void => {
-      const m = L.marker([at.lat, at.lng], { icon: icon(html, size), zIndexOffset: z, interactive, keyboard: interactive, title: interactive ? title : '' });
+    const add = (at: LatLng, html: string | HTMLElement, size: number, z: number, id: string | null, title: string, interactive = true): void => {
+      const m = L.marker([at.lat, at.lng], { icon: icon(html, size), zIndexOffset: z, interactive, keyboard: false, title: interactive ? title : '' });
       if (id) m.on('click', () => this.handlers.onSelect(id));
       m.addTo(this.pins);
     };
@@ -116,7 +117,7 @@ export class DiscoverLayer {
       add(r.coords, html, 24, selected ? 1000 : total - i, r.id, label);
     });
     this.pills = n;
-    add(d.stay, `<div class="pin stay" style="cursor:default">H</div>`, 32, 900, null, '', false);
+    add(d.stay, markup('<div class="pin stay">H</div>', (r) => (r.style.cursor = 'default')), 32, 900, null, '', false);
   };
 
   /** Frame the radius around the stay, clear of the panel on the left. */

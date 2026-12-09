@@ -325,6 +325,12 @@ export function fmtTime(min: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
+/** Time of day for display: "HH:MM", with " +1" (next day) / " +2" once the time passes midnight. */
+export function fmtClock(min: number): string {
+  const days = Math.floor(Math.round(min) / 1440);
+  return days > 0 ? `${fmtTime(min)} +${days}` : fmtTime(min);
+}
+
 /** Stay active on night `night` (0-based). */
 export function stayForNight(stays: Stay[], night: number): Stay | undefined {
   let best: Stay | undefined;

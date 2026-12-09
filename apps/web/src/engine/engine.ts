@@ -6,7 +6,8 @@ import type { EngineNode } from './planInput';
 import { addToLeftover, movePlace, nudge, removePlace, resizeDays, setLocked } from './moves';
 import type { Arrangement } from './moves';
 import { RouteGeometryStore } from './routes';
-import { isAbortError, TravelStore } from './travel';
+import { isAbortError, legsOfPlan, TravelStore } from './travel';
+import type { PlanLeg } from './travel';
 import { WeatherStore } from './weather';
 import { plannerTariff } from './cost';
 
@@ -101,11 +102,24 @@ export function createTripEngine(deps: TripEngineDeps) {
    * cells arrived, so the UI can re-plan (setup screens) or only reschedule (after manual edits).
    * Returns an abort function; abort cancels what is still queued and drops waiting requests.
    */
-  function refineTravel(s: TripState, onUpdate: (kind: EngineUpdate) => void): () => void {
+  function refineTravel(s: TripState, onUpdate: (kind: EngineUpdate) => void, legs?: () => PlanLeg[]): () => void {
     const ac = new AbortController();
-    travel.refine(nodes(s), ac.signal).then(
+    // Proportional refinement (the plan's own legs first, then near neighbours) when the router can
+    // time listed pairs; otherwise the whole grid.
+    const run =
+      legs && deps.routing.pairs
+        ? travel.refinePlan(nodes(s), {
+            legs,
+            walkLimitMin: s.settings.walkLimitMin,
+            signal: ac.signal,
+            onBatch: () => {
+              if (!ac.signal.aborted) onUpdate('matrix');
+            },
+          })
+        : travel.refine(nodes(s), ac.signal);
+    run.then(
       (r) => {
-        if (!ac.signal.aborted && r.added > 0) onUpdate('matrix');
+        if (!ac.signal.aborted && r.added > 0 && !(legs && deps.routing.pairs)) onUpdate('matrix');
       },
       (e: unknown) => {
         if (!isAbortError(e)) {
@@ -135,6 +149,8 @@ export function createTripEngine(deps: TripEngineDeps) {
     reschedule,
     tidy,
     refineTravel,
+    /** Are the legs of this plan real road times (all), some of them, or estimates? */
+    travelState: (plan: PlanResult | null) => travel.legsState(legsOfPlan(plan)),
     resolveTaxi,
     /** Synchronous best-known matrix for the state's nodes. */
     matrix,

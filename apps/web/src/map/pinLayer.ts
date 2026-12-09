@@ -3,6 +3,7 @@ import { isMapAlive } from './mapRegistry';
 import Supercluster, { type ClusterProperties } from 'supercluster';
 import type { Place } from '@detour/shared';
 import { iconSvg } from '../lib/icons';
+import { markup } from './dom';
 import type { PinState } from '../state/selectors';
 
 export interface PinItem {
@@ -16,7 +17,7 @@ export interface PinLayerHandlers {
   onPlace(place: Place): void;
 }
 
-const divIcon = (html: string, size: number): L.DivIcon =>
+const divIcon = (html: string | HTMLElement, size: number): L.DivIcon =>
   L.divIcon({ className: '', html, iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2] });
 
 /** Draws only what is in view; clusters with supercluster when zoomed out. */
@@ -112,9 +113,12 @@ export class PinLayer {
         const count = props.point_count ?? 0;
         const size = count < 10 ? 32 : count < 50 ? 38 : 46;
         const m = L.marker([lat, lng], {
-          icon: divIcon(`<div class="cluster${props.a ? '' : ' off'}" style="font-size:${size > 38 ? 13 : 12}px">${count}</div>`, size),
+          icon: divIcon(
+            markup(`<div class="cluster${props.a ? '' : ' off'}">${Math.round(count)}</div>`, (r) => (r.style.fontSize = `${size > 38 ? 13 : 12}px`)),
+            size,
+          ),
           zIndexOffset: props.a ? 400 : 50,
-          keyboard: true,
+          keyboard: false,
           title: `${count} places, zoom in`,
         });
         const id = props.cluster_id as number;
@@ -124,7 +128,7 @@ export class PinLayer {
         const item = this.items.get(props.id ?? '');
         if (!item) continue;
         const { html, size, z } = this.pinHtml(item);
-        const m = L.marker([lat, lng], { icon: divIcon(html, size), zIndexOffset: z, keyboard: true, title: item.place.name });
+        const m = L.marker([lat, lng], { icon: divIcon(html, size), zIndexOffset: z, keyboard: false, title: item.place.name });
         m.on('click', () => this.handlers.onPlace(item.place));
         m.addTo(this.group);
       }

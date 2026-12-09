@@ -3,6 +3,7 @@ import { encodeShare, MAX_URL_CHARS } from '../lib/shareLink';
 import { downloadTrip, exportTrip, importTrip, tripFileName, TripFileError } from '../lib/tripFile';
 import { getEnricher } from '../services/enrichRuntime';
 import { useStore } from '../state/store';
+import { PRIVACY_URL } from './LookupsNotice';
 
 type Item = { key: string; label: string; run: () => void; disabled?: boolean; hint?: string };
 
@@ -17,6 +18,8 @@ export function TripMenu() {
   const file = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const id = useId();
+  const lookups = useStore((s) => s.lookups);
+  const setLookups = useStore((s) => s.setLookups);
   const hasPlan = useStore((s) => s.assignments.length > 0 && s.stays.length > 0 && s.leftover.length + s.assignments.reduce((n, a) => n + a.placeIds.length, 0) > 0);
 
   const close = (focus = false): void => {
@@ -98,8 +101,9 @@ export function TripMenu() {
       close(true);
       return;
     }
-    if (e.key === 'Tab') return close();
-    const els = [...(wrap.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not([aria-disabled=true])') ?? [])];
+    if (e.key === 'Tab') return; // the lookup switch and the privacy link follow the menu in the tab order; leaving the card closes it
+    // arrow keys / Home / End walk the menu items only ("Start over" is the last one)
+    const els = [...(wrap.current?.querySelectorAll<HTMLElement>('[role=menu] [role=menuitem]:not([aria-disabled=true])') ?? [])];
     const at = els.indexOf(document.activeElement as HTMLElement);
     const go = (i: number): void => {
       e.preventDefault();
@@ -146,7 +150,15 @@ export function TripMenu() {
         }}
       />
       {open && (
-        <div className="card tmenu" id={id} onKeyDown={onKey}>
+        <div
+          className="card tmenu"
+          id={id}
+          onKeyDown={onKey}
+          onBlur={(e) => {
+            const to = e.relatedTarget as Node | null;
+            if (to && !wrap.current?.contains(to)) close();
+          }}
+        >
           {confirm ? (
             <div className="tconfirm" role="alertdialog" aria-label="Start over?">
               <p>
@@ -192,6 +204,29 @@ export function TripMenu() {
                     {it.label}
                   </button>
                 ))}
+              </div>
+              <div className="tprivacy">
+                <div className="rowb">
+                  <span id={`${id}-lk`}>
+                    <b style={{ fontWeight: 600 }}>Look up place details online</b>
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={lookups.on && !lookups.forcedOff}
+                    aria-labelledby={`${id}-lk`}
+                    aria-describedby={`${id}-lkd`}
+                    className={`tog ${lookups.on && !lookups.forcedOff ? 'on' : ''}`}
+                    disabled={lookups.forcedOff}
+                    onClick={() => setLookups(!lookups.on)}
+                  />
+                </div>
+                <p className="mute" id={`${id}-lkd`}>
+                  {lookups.forcedOff ? 'Switched off by the link (?enrich=off). ' : 'Sends the names and coordinates of the places you select to OpenStreetMap and Wikipedia. '}
+                  <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+                    What is sent?
+                  </a>
+                </p>
               </div>
               {manual !== null && (
                 <input ref={field} className="tlink" readOnly value={manual} aria-label="Share link" onFocus={(e) => e.currentTarget.select()} />

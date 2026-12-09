@@ -49,6 +49,11 @@ export interface Ctx {
   budget: number | null;
 }
 
+/** A back-by time at or before the leave time means "next day" (the data model allows up to 2880). */
+export function effectiveBackBy(leave: number, backBy: number): number {
+  return backBy <= leave ? backBy + 1440 : backBy;
+}
+
 const fin = (x: unknown): number =>
   typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : Number.POSITIVE_INFINITY;
 
@@ -276,7 +281,7 @@ export function buildCtx(input: ScheduleInput, fallback: boolean): Ctx {
     dates,
     hours,
     leave: s.leaveTime,
-    backBy: s.backBy,
+    backBy: effectiveBackBy(s.leaveTime, s.backBy),
     meals: !!s.mealBreaks,
     budget:
       typeof s.transportBudget === 'number' && Number.isFinite(s.transportBudget)

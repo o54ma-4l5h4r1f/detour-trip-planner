@@ -134,9 +134,13 @@ export function nudgeAnnouncement(name: string, position: number, total: number,
 }
 
 /** Truthful footnote of the day detail (travel times are estimates until real ones arrive). */
-export function dayFootnote(travelReal: boolean): string {
+export function dayFootnote(travelReal: boolean, partial = false): string {
   return `Drag a stop onto another stop to reorder, or onto a day tab to move it — or use the arrows and “Move to…”. ${
-    travelReal ? 'Travel times are real road times.' : 'Travel times are estimates until real road times arrive.'
+    travelReal
+      ? 'Travel times are real road times.'
+      : partial
+        ? 'Some travel times are still estimates; the rest are real road times.'
+        : 'Travel times are estimates until real road times arrive.'
   } Opening hours come from OpenStreetMap when known.`;
 }
 

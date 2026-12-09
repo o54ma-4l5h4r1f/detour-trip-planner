@@ -1,6 +1,7 @@
 import type { Mode, TravelMatrix } from '@detour/shared';
 import { ProviderError } from '../core';
-import type { RouteResult, RoutingNode, RoutingProvider } from './types';
+import { pairsViaMatrix } from './shared';
+import type { PairQuery, PairResult, RouteResult, RoutingNode, RoutingProvider } from './types';
 
 export interface FallbackOptions {
   /** Display names, same order as the providers (default: provider.name, else "provider N"). */
@@ -81,6 +82,10 @@ export class FallbackRouting implements RoutingProvider {
 
   matrix(nodes: RoutingNode[]): Promise<TravelMatrix> {
     return this.run((p) => p.matrix(nodes));
+  }
+
+  pairs(queries: PairQuery[]): Promise<PairResult[]> {
+    return this.run((p) => (p.pairs ? p.pairs(queries) : pairsViaMatrix(p, queries)));
   }
 
   route(mode: Mode, points: [number, number][]): Promise<RouteResult> {

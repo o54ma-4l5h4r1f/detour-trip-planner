@@ -35,8 +35,27 @@ export const usePlan = (): PlanCtx => {
 const nameOf = (id: string): string => useStore.getState().places.find((p) => p.id === id)?.name ?? id;
 
 /** Put focus back on a control after the list re-rendered (moved DOM nodes lose focus). */
-export function refocus(selector: string): void {
-  requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus()));
+export function refocus(...selectors: string[]): void {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      for (const sel of selectors) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (el) return el.focus();
+      }
+    }),
+  );
+}
+
+/** Where focus goes when the control that had it was unmounted: any focusable row/tab of the plan panel. */
+function rescueFocus(index: number): void {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body && a.isConnected) return;
+      const rows = [...document.querySelectorAll<HTMLElement>('#panel [data-rove]')];
+      (rows[Math.min(index, rows.length - 1)] ?? document.querySelector<HTMLElement>('#panel .tabs [aria-current]'))?.focus();
+    }),
+  );
 }
 
 export function PlanProvider({ children }: { children: ReactNode }) {
@@ -50,7 +69,11 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   const move = useCallback(
     (id: string, day: number, beforeId?: string) => {
       const st = useStore.getState();
+      const rowIdx = [...document.querySelectorAll('#panel [data-rove]')].findIndex((r) => r.contains(document.activeElement));
       st.movePlaceTo(id, day, beforeId);
+      // the moved row re-mounts (often in another day): its "Move to…" control, else a neighbour
+      refocus(`[data-pid="${CSS.escape(id)}"] [data-ctl="move"]`);
+      rescueFocus(Math.max(0, rowIdx));
       const after = useStore.getState();
       const list = day < 0 ? after.leftover : (after.assignments[day]?.placeIds ?? []);
       announce(moveAnnouncement(nameOf(id), day, list.indexOf(id) + 1, list.length));
@@ -68,7 +91,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       const list = useStore.getState().assignments[day]!.placeIds;
       const now = list.indexOf(id);
       announce(nudgeAnnouncement(nameOf(id), now + 1, list.length, now !== was));
-      refocus(`[data-pid="${CSS.escape(id)}"] [data-ctl="${dir === 1 ? 'down' : 'up'}"]:not(:disabled)`);
+      const pid = `[data-pid="${CSS.escape(id)}"]`;
+      const [a, b] = dir === 1 ? ['down', 'up'] : ['up', 'down'];
+      refocus(`${pid} [data-ctl="${a}"]:not(:disabled)`, `${pid} [data-ctl="${b}"]:not(:disabled)`, `${pid} [data-ctl="move"]`);
     },
     [announce],
   );

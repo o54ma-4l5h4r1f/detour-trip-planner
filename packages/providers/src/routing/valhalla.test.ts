@@ -190,3 +190,32 @@ describe('ValhallaRouting.route', () => {
     await expect(mk(async () => json({ error: 'x' }, 200)).route('walk', [[1, 1], [2, 2]])).rejects.toBeInstanceOf(ProviderError);
   });
 });
+
+describe('ValhallaRouting.pairs', () => {
+  const at = (i: number): { id: string; lat: number; lng: number } => ({ id: `n${i}`, lat: 48.1 + i * 0.01, lng: 11.5 });
+  it('packs a chain of legs into <=100-cell rectangles and times only the asked pairs/modes', async () => {
+    const f = vi.fn(async (url: string) => {
+      const b = bodyOf(url);
+      return json({ sources_to_targets: b.sources.map(() => b.targets.map(() => ({ time: 60, distance: 0.5 }))) });
+    });
+    const chain = Array.from({ length: 25 }, (_, i) => ({ from: at(i), to: at(i + 1), walk: i < 5, drive: true }));
+    const out = await mk(f).pairs(chain);
+    expect(out).toHaveLength(25);
+    expect(out[0]).toEqual({ walkSec: 60, walkM: 500, driveSec: 60, driveM: 500 });
+    expect(out[10]!.walkSec).toBe(Infinity); // walking not asked
+    expect(out[10]!.driveSec).toBe(60);
+    // 25 chain legs: 3 drive requests + 1 walk request, far fewer than the 26x26 grid
+    expect(f.mock.calls.length).toBeLessThanOrEqual(5);
+    for (const [url] of f.mock.calls as unknown as [string][]) {
+      const b = bodyOf(url);
+      expect(b.sources.length * b.targets.length).toBeLessThanOrEqual(100);
+    }
+  });
+  it('does not request pairs beyond the distance caps', async () => {
+    const f = vi.fn(async () => json({ sources_to_targets: [[{ time: 1, distance: 1 }]] }));
+    const far = { from: { id: 'a', lat: 40, lng: 10 }, to: { id: 'b', lat: 45, lng: 20 }, walk: true, drive: true };
+    const out = await mk(f).pairs([far]);
+    expect(f).not.toHaveBeenCalled();
+    expect(out[0]!.driveSec).toBe(Infinity);
+  });
+});

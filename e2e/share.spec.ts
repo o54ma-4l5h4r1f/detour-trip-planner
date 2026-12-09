@@ -72,6 +72,13 @@ test('export to a file, open it in a new browser: identical plan', async ({ brow
   await expect(item(a.page, 'Copy share link')).toBeFocused();
   await a.page.keyboard.press('End');
   await expect(item(a.page, 'Start over')).toBeFocused();
+  await a.page.keyboard.press('ArrowDown'); // the menu wraps around its items only
+  await expect(item(a.page, 'Save trip to file')).toBeFocused();
+  await a.page.keyboard.press('End');
+  await expect(item(a.page, 'Start over')).toBeFocused();
+  // the privacy link sits after the menu in the tab order (the lookup switch is disabled here: ?enrich=off), and Esc still returns to the trigger
+  await a.page.keyboard.press('Tab');
+  await expect(a.page.getByRole('link', { name: 'What is sent?' })).toBeFocused();
   await a.page.keyboard.press('Escape');
   await expect(a.page.getByRole('menu', { name: 'Trip' })).toHaveCount(0);
   await expect(menuBtn(a.page)).toBeFocused();

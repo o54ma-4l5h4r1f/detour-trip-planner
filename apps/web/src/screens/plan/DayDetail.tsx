@@ -102,7 +102,7 @@ function Stop({
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                focus(id);
+                focus(id, true);
               }
             }}
           >
@@ -243,6 +243,7 @@ export function DayDetail({ d }: { d: number }) {
   const places = useStore((s) => s.places);
   const settings = useStore((s) => s.settings);
   const travelReal = useStore((s) => s.travelReal);
+  const travelPartial = useStore((s) => s.travelPartial);
   const setPlanView = useStore((s) => s.setPlanView);
   const setStep = useStore((s) => s.setStep);
   const wx = useTripWeather();
@@ -306,7 +307,7 @@ export function DayDetail({ d }: { d: number }) {
           )
         )}
         <div className="mute" style={{ fontSize: 12, marginTop: 6 }}>
-          {dayFootnote(travelReal)}
+          {dayFootnote(travelReal, travelPartial)}
         </div>
       </div>
       <div className="pfoot">

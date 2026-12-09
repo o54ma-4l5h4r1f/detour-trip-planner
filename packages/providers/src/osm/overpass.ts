@@ -9,15 +9,14 @@ import type { OsmElement } from './match';
 /**
  * Measured 2026-12 (CORS `*` on all of them): private.coffee answers intermittently (load balanced, some backends
  * return HTTP 200 + an HTML runtime error), overpass-api.de is the reference server but answers 502 "at capacity"
- * under load and bans abusive IPs, kumi.systems returned 200 + HTML runtime error (DB socket down), maps.mail.ru
- * works but is slow (~10 s). The client therefore validates the JSON body, not only the status, and retries
+ * under load and bans abusive IPs, kumi.systems returned 200 + HTML runtime error (DB socket down). maps.mail.ru
+ * (a Russian company's server, slow) was dropped on purpose: personal place lists should not go there. The client therefore validates the JSON body, not only the status, and retries
  * across mirrors. Node callers (tests, worker) must send a real User-Agent: UA-less requests get 429/403.
  */
 export const OVERPASS_MIRRORS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ] as const;
 
 export const TTL_DETAILS = 30 * DAY;

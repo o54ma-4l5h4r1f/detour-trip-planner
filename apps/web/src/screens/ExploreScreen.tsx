@@ -6,6 +6,7 @@ import { TypeFilter } from '../components/TypeFilter';
 import { PlaceList } from '../components/PlaceList';
 import { UnresolvedNotice } from '../components/UnresolvedNotice';
 import { EnrichStatus } from '../components/EnrichStatus';
+import { LookupsNotice } from '../components/LookupsNotice';
 
 export function ExploreScreen() {
   const { places, countries, cities, cats, setStep } = useStore();
@@ -37,6 +38,7 @@ export function ExploreScreen() {
           <EnrichStatus />
         </div>
         <div className="pbody">
+          <LookupsNotice />
           <CountryList />
           <TypeFilter />
           <PlaceList />
