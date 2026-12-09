@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImportError } from '../lib/importer';
-import { readImportFile } from '../services/importFile';
 import { SharedTripCard } from '../components/SharedTripCard';
 import { useStore } from '../state/store';
 
@@ -23,6 +22,7 @@ export function ImportScreen() {
     if (!file) return;
     setStatus({ kind: 'busy' });
     try {
+      const { readImportFile } = await import('../services/importFile'); // parsing, borders and city lookup: only fetched for a file
       const r = await readImportFile(file);
       if (r.kind === 'trip') {
         loadTrip(r.trip); // a Detour trip file: restores the session and opens the plan

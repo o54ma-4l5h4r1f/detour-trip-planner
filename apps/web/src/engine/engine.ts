@@ -22,6 +22,8 @@ export interface TripState {
   dwellOverrides: Record<string, number>;
   /** Place ids that must stay in the leftover (e.g. just added from Discover). */
   hold: string[];
+  /** Taxi tariff per trip day (the country of that day's start stay); absent = `settings.taxi` everywhere. */
+  taxiByDay?: TaxiTariff[];
 }
 
 export interface FxSource {
@@ -48,6 +50,7 @@ const scheduleInput = (s: TripState, travel: TravelMatrix): ScheduleInput => {
     settings: s.settings,
     travel,
     dwellOverrides: s.dwellOverrides,
+    ...(s.taxiByDay ? { taxiByDay: s.taxiByDay } : {}),
   });
   return rest;
 };
@@ -83,7 +86,7 @@ export function createTripEngine(deps: TripEngineDeps) {
     if (s.assignments.length === s.settings.days && s.assignments.length > 0 && fresh.length > 0 && fresh.every((id) => held.has(id))) {
       return schedule(s.assignments, [...s.leftover, ...fresh], scheduleInput(s, tm));
     }
-    return plan(buildPlanInput({ places: s.places, stays: s.stays, settings: s.settings, travel: tm, previous: s.assignments, dwellOverrides: s.dwellOverrides, hold: s.hold }));
+    return plan(buildPlanInput({ places: s.places, stays: s.stays, settings: s.settings, travel: tm, previous: s.assignments, dwellOverrides: s.dwellOverrides, hold: s.hold, ...(s.taxiByDay ? { taxiByDay: s.taxiByDay } : {}) }));
   }
 
   /** Manual moves: time the given order without reordering. */

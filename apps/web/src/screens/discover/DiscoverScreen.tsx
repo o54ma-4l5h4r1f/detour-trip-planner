@@ -1,3 +1,4 @@
+import { useIsPhone } from '../../lib/phone';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CATEGORY_LABEL, type LatLng } from '@detour/shared';
 import { CategoryIcon } from '../../components/CategoryIcon';
@@ -94,6 +95,8 @@ export function DiscoverScreen() {
   const hotId = useStore((s) => s.hotId);
   const theme = useStore((s) => s.theme);
   const setStep = useStore((s) => s.setStep);
+  const phone = useIsPhone();
+  const [fOpen, setFOpen] = useState(false);
 
   const stay = stays[0];
   const center: LatLng | null = stay?.coords ?? null;
@@ -261,7 +264,7 @@ export function DiscoverScreen() {
             <h1>Find more to add</h1>
             <p dir="auto">
               Around {stay?.name ?? 'your stay'}
-              {city ? ` · ${city}` : ''}. Click a place for details.
+              {city ? ` · ${city}` : ''}. {phone ? 'Tap' : 'Click'} a place for details.
             </p>
             <p className="mute" style={{ fontSize: 12, margin: '6px 0 0' }} data-testid="discover-disclosure">
               Searching sends your stay’s coordinates to public map services (OpenStreetMap, Wikipedia, Wikimedia).{' '}
@@ -281,6 +284,13 @@ export function DiscoverScreen() {
                 onChange={(e) => setDiscover({ q: e.target.value })}
               />
             </div>
+            {phone && (
+              <button type="button" className="filters-btn" aria-expanded={fOpen} aria-controls="dfilters" onClick={() => setFOpen(!fOpen)}>
+                Filters
+                <span aria-hidden="true">{fOpen ? '▴' : '▾'}</span>
+              </button>
+            )}
+            <div id="dfilters" className="dfilters" hidden={phone && !fOpen}>
             <div className="lbl" id="lbl-type">
               Type
             </div>
@@ -404,6 +414,7 @@ export function DiscoverScreen() {
               {seg(sortOptions(caps), sort, (v) => setDiscover({ sort: v as typeof f.sort }), 'Sort by')}
             </div>
 
+            </div>
             <div id="dres" aria-live="polite" aria-busy={loading}>
               <div className="lbl" data-testid="discover-count">
                 {heading.text}

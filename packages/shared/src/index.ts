@@ -230,6 +230,11 @@ export interface PlanInput {
   dwellOverrides?: Record<string, number>;
   /** Place ids that must stay in the leftover bucket (e.g. just added from Discover). Optional. */
   hold?: string[];
+  /**
+   * Optional taxi tariff per trip day (index = day; the tariff of the country of that day's start stay). A driven leg
+   * of day d is priced with `taxiByDay[d]`; days without an entry (and an absent array) use `settings.taxi`.
+   */
+  taxiByDay?: TaxiTariff[];
 }
 
 export interface Leg {

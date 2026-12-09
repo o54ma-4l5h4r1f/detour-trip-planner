@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
+import { useIsPhone } from '../../lib/phone';
 import type { Place } from '@detour/shared';
 import { dayColour, dayInk } from '../../lib/constants';
 import { useStore } from '../../state/store';
 import { selectDayViews } from '../../state/tripSelectors';
 import { DayMapsLinks } from '../../components/DayMapsLinks';
+import { UndoRedo } from '../../components/UndoRedo';
 import { PrintButton } from '../../components/PrintButton';
 import { PlanTabs } from './PlanTabs';
 import { StopRow } from './StopRow';
@@ -84,6 +86,7 @@ export function PlanOverview() {
   const wx = useTripWeather();
   const { dnd } = usePlan();
   const rove = useRoving<HTMLDivElement>();
+  const phone = useIsPhone();
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   if (!plan) return null;
   const days = plan.days.length;
@@ -119,17 +122,18 @@ export function PlanOverview() {
         )}
         <div className="dmaps">
           <PrintButton />
+          <UndoRedo />
         </div>
         <PlanTabs days={days} />
       </div>
       <div className="pbody" ref={rove.ref} onKeyDown={rove.onKeyDown} onFocus={rove.onFocus}>
         <TravelBanner />
         <div className="mute" style={{ fontSize: 12, marginTop: 10 }}>
-          Drag a place onto another day to move it, or{' '}
+          {phone ? 'Use “Move to…” on a place to send it to another day, or ' : 'Drag a place onto another day to move it, or '}
           <button type="button" className="link" onClick={() => setPlanView('board')}>
             open the planning board
           </button>{' '}
-          to rearrange everything side by side. Prefer the keyboard? Focus a place and use its “Move to…” list.
+          {phone ? 'to go through the days one by one.' : 'to rearrange everything side by side. Prefer the keyboard? Focus a place and use its “Move to…” list.'}
         </div>
         {views.map((v, d) => {
           const o = overviewDay(v);

@@ -1,5 +1,5 @@
 import { PACE_DWELL, stayForNight, stayNodeId } from '@detour/shared';
-import type { HoursInterval, PlannerPlace, ScheduleInput, Stay, WeeklyHours } from '@detour/shared';
+import type { HoursInterval, PlannerPlace, ScheduleInput, Stay, TaxiTariff, WeeklyHours } from '@detour/shared';
 import { straightLineLeg } from './matrix';
 
 /** Opening hours of one place on one trip day. null in Ctx.hours = unconstrained. */
@@ -25,7 +25,12 @@ export interface Ctx {
   legMin: Float64Array;
   legSec: Float64Array;
   legM: Float64Array;
+  /** Leg costs priced with `settings.taxi` (the tariff of days without their own one). */
   legCost: Float64Array;
+  /** Leg costs per distinct tariff: index 0 = `settings.taxi`, more when `taxiByDay` differs from it. */
+  legCostByTariff: Float64Array[];
+  /** Per day: index into `legCostByTariff`. */
+  dayTariff: Int32Array;
   legWalk: Uint8Array;
   /** 1 when the travel matrix itself has a finite time for the pair (independent of fallback). */
   rawFinite: Uint8Array;
@@ -125,11 +130,32 @@ export function buildCtx(input: ScheduleInput, fallback: boolean): Ctx {
   const legSec = new Float64Array(N * N);
   const legM = new Float64Array(N * N);
   const legCost = new Float64Array(N * N);
+  // distinct tariffs (settings.taxi first), and which one each day uses
+  const tariffs: TaxiTariff[] = [s.taxi];
+  const tariffKey = (t: TaxiTariff): string => `${t.base}|${t.perKm}|${t.perMin}|${t.minimum}`;
+  const keys = [tariffKey(s.taxi)];
+  const dayTariffIdx: number[] = [];
+  const nDays = Math.max(0, Math.floor(Number.isFinite(s.days) ? s.days : 0));
+  for (let d = 0; d < nDays; d++) {
+    const t = input.taxiByDay?.[d];
+    if (!t) {
+      dayTariffIdx.push(0);
+      continue;
+    }
+    const k = tariffKey(t);
+    let i = keys.indexOf(k);
+    if (i < 0) {
+      i = keys.length;
+      keys.push(k);
+      tariffs.push(t);
+    }
+    dayTariffIdx.push(i);
+  }
+  const legCostByTariff: Float64Array[] = tariffs.map((_, i) => (i === 0 ? legCost : new Float64Array(N * N)));
   const legWalk = new Uint8Array(N * N);
   const rawFinite = new Uint8Array(N * N);
   const walkLimitSec = (Number.isFinite(s.walkLimitMin) ? s.walkLimitMin : 0) * 60;
-  const taxi = s.taxi;
-  const taxiCost = (sec: number, m: number): number =>
+  const taxiCost = (taxi: TaxiTariff, sec: number, m: number): number =>
     round2(Math.max(taxi.minimum, taxi.base + (taxi.perKm * m) / 1000 + (taxi.perMin * sec) / 60));
 
   const setLeg = (k: number, w: number, wm: number, dr: number, dm: number): void => {
@@ -137,17 +163,17 @@ export function buildCtx(input: ScheduleInput, fallback: boolean): Ctx {
       legWalk[k] = 1;
       legSec[k] = w;
       legM[k] = wm;
-      legCost[k] = 0;
+      for (const c of legCostByTariff) c[k] = 0;
     } else if (Number.isFinite(dr)) {
       legWalk[k] = 0;
       legSec[k] = dr;
       legM[k] = dm;
-      legCost[k] = taxiCost(dr, dm);
+      tariffs.forEach((t, i) => (legCostByTariff[i]![k] = taxiCost(t, dr, dm)));
     } else {
       legWalk[k] = 0;
       legSec[k] = Number.POSITIVE_INFINITY;
       legM[k] = Number.POSITIVE_INFINITY;
-      legCost[k] = Number.POSITIVE_INFINITY;
+      for (const c of legCostByTariff) c[k] = Number.POSITIVE_INFINITY;
     }
     legMin[k] = Math.round(legSec[k]! / 60);
   };
@@ -267,6 +293,8 @@ export function buildCtx(input: ScheduleInput, fallback: boolean): Ctx {
     legSec,
     legM,
     legCost,
+    legCostByTariff,
+    dayTariff: Int32Array.from(dayTariffIdx),
     legWalk,
     rawFinite,
     dwell,

@@ -1,6 +1,8 @@
 import { evictCaches, purgeLegacyCaches } from '../engine/sessionCache';
 import { exportTrip, importTrip, TripFileError, type ParsedTrip } from '../lib/tripFile';
 import { normalizeFilters } from '../screens/discover/filters';
+import { loadHistory, parseHistory, serializeHistory, trimHistory, useHistory } from './history';
+import { whenEngine } from './engine';
 import { STEPS, TRIP_STEPS, useStore, type PinMode, type State, type Step, type Theme } from './store';
 
 /** Bump when the persisted shape changes incompatibly. */
@@ -9,6 +11,8 @@ export const STORAGE_KEY = 'detour:state:v1';
 export const CORRUPT_KEY = 'detour:state:corrupt';
 const CORRUPT_MAX = 200_000;
 const PHOTOS_KEY = 'detour:photos';
+/** Undo history (sessionStorage only, next to the trip; dropped first when the storage is full). */
+export const HISTORY_KEY = 'detour:history:v1';
 const DEBOUNCE_MS = 300;
 
 /** UI fields stored next to the trip (everything else is the trip file shape, validated by the same code). */
@@ -109,10 +113,17 @@ export function hydrate(): void {
     try {
       const { trip, ui } = parseState(raw);
       useStore.setState({ ...trip, ...ui, theme: theme() });
+      try {
+        const h = sessionStorage.getItem(HISTORY_KEY);
+        if (h) loadHistory(parseHistory(h));
+      } catch {
+        /* no history */
+      }
     } catch {
       // damaged, hand-edited, hostile or from an incompatible version: start clean (Import screen)
       try {
         sessionStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem(HISTORY_KEY);
         if (raw.length <= CORRUPT_MAX) sessionStorage.setItem(CORRUPT_KEY, raw);
         else sessionStorage.removeItem(CORRUPT_KEY);
       } catch {
@@ -124,7 +135,13 @@ export function hydrate(): void {
   try {
     // the plan is derived: rebuild it from the saved settings, stays and order
     const st = useStore.getState();
-    if (TRIP_STEPS.includes(st.step)) st.ensureTrip();
+    if (TRIP_STEPS.includes(st.step)) whenEngine(() => {
+      try {
+        useStore.getState().ensureTrip();
+      } catch {
+        useStore.getState().startOver();
+      }
+    });
   } catch {
     useStore.getState().startOver();
   }
@@ -138,6 +155,7 @@ export function hydrate(): void {
 export function writeState(s: State, store: Storage = sessionStorage): boolean {
   if (s.places.length === 0 && s.unresolved.length === 0) {
     store.removeItem(STORAGE_KEY);
+    store.removeItem(HISTORY_KEY);
     return true;
   }
   let blob: string;
@@ -154,6 +172,7 @@ export function writeState(s: State, store: Storage = sessionStorage): boolean {
   }
   evictCaches(store);
   try {
+    store.removeItem(HISTORY_KEY); // the trip itself matters more than its undo steps
     store.removeItem(PHOTOS_KEY);
     store.setItem(STORAGE_KEY, blob);
     return true;
@@ -165,6 +184,29 @@ export function writeState(s: State, store: Storage = sessionStorage): boolean {
     }
     return false;
   }
+}
+
+/**
+ * Write the undo history next to the trip. A full storage first trims it (newest steps kept) and finally drops it;
+ * it never makes the trip itself fail to save. Returns whether it is stored (or empty).
+ */
+export function writeHistory(store: Storage = sessionStorage): boolean {
+  for (let i = 0; i < 8; i++) {
+    const h = useHistory.getState();
+    try {
+      if (h.past.length + h.future.length === 0) store.removeItem(HISTORY_KEY);
+      else store.setItem(HISTORY_KEY, serializeHistory(h));
+      return true;
+    } catch {
+      if (!trimHistory()) break;
+    }
+  }
+  try {
+    store.removeItem(HISTORY_KEY);
+  } catch {
+    /* ignore */
+  }
+  return false;
 }
 
 export function startPersisting(): void {
@@ -181,6 +223,13 @@ export function startPersisting(): void {
       ok = true; // storage unavailable (private mode): nothing to report, the trip lives in memory
     }
     if (ok === s.persistFailed) s.setPersistFailed(!ok);
+    if (ok) {
+      try {
+        writeHistory();
+      } catch {
+        /* storage unavailable */
+      }
+    }
   };
   let last = pick(useStore.getState());
   let theme = useStore.getState().theme;
@@ -196,6 +245,11 @@ export function startPersisting(): void {
     const next = pick(s);
     if (Object.keys(next).every((k) => next[k as keyof typeof next] === last[k as keyof typeof last])) return;
     last = next;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, DEBOUNCE_MS);
+  });
+  useHistory.subscribe((h, prev) => {
+    if (h.past === prev.past && h.future === prev.future) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(flush, DEBOUNCE_MS);
   });

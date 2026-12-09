@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, plannerTariff, stayCountry, tariffFor, tariffSourceFor, tariffsByDay, TAXI_TARIFFS } from './cost';
+import { formatMoney, plannerTariff, taxiByDayFor, taxiCountries, stayCountry, tariffFor, tariffSourceFor, tariffsByDay, TAXI_TARIFFS } from './cost';
 import { place, stay } from './testkit';
+import type { Place, Stay } from '@detour/shared';
 
 describe('tariffs', () => {
   it('has the required countries and 60+ rows', () => {
@@ -70,5 +71,32 @@ describe('tariffs', () => {
     expect(plannerTariff(stays, places, 'USD', {}).localCurrency).toBe('TRY');
     expect(stayCountry(stays[1]!, places)).toBe('GB');
     expect(stayCountry({ ...stays[0]!, coords: { lat: -30, lng: -60 } }, places)).toBeUndefined();
+  });
+});
+
+describe('taxiByDayFor / taxiCountries', () => {
+  const places: Place[] = [
+    { id: 'tr', name: 'A', coords: { lat: 41, lng: 29 }, countryCode: 'TR' } as Place,
+    { id: 'gr', name: 'B', coords: { lat: 37.97, lng: 23.72 }, countryCode: 'GR' } as Place,
+  ];
+  const stays = (second: Stay['coords'], night = 1): Stay[] => [
+    { id: 's1', name: 'One', coords: { lat: 41.001, lng: 29.001 }, fromNight: 0 },
+    { id: 's2', name: 'Two', coords: second, fromNight: night },
+  ];
+  it('is undefined for one stay or one tariff, per-day otherwise (start stay of the day)', () => {
+    expect(taxiByDayFor(stays({ lat: 37.971, lng: 23.721 }).slice(0, 1), 3, places, 'EUR')).toBeUndefined();
+    expect(taxiByDayFor(stays({ lat: 41.002, lng: 29.002 }), 3, places, 'EUR')).toBeUndefined();
+    const by = taxiByDayFor(stays({ lat: 37.971, lng: 23.721 }), 3, places, 'EUR')!;
+    expect(by).toHaveLength(3);
+    expect(by[0]).toEqual(by[1]);
+    expect(by[2]).not.toEqual(by[0]);
+    // moving the second stay to night 2 moves the tariff change to day 4
+    const late = taxiByDayFor(stays({ lat: 37.971, lng: 23.721 }, 2), 4, places, 'EUR')!;
+    expect(late[2]).toEqual(late[0]);
+    expect(late[3]).not.toEqual(late[0]);
+  });
+  it('lists the countries only when their tariffs differ', () => {
+    expect(taxiCountries(stays({ lat: 37.971, lng: 23.721 }), 3, places)).toEqual(['TR', 'GR']);
+    expect(taxiCountries(stays({ lat: 41.002, lng: 29.002 }), 3, places)).toEqual([]);
   });
 });

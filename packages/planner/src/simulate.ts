@@ -107,7 +107,8 @@ function mealDecision(
   return 1;
 }
 
-export function makeLeg(ctx: Ctx, i: number, j: number): Leg {
+/** `d` = the trip day the leg belongs to (its tariff prices a driven leg). */
+export function makeLeg(ctx: Ctx, i: number, j: number, d = -1): Leg {
   const k = i * ctx.N + j;
   return {
     fromId: ctx.nodeIds[i]!,
@@ -115,7 +116,7 @@ export function makeLeg(ctx: Ctx, i: number, j: number): Leg {
     mode: ctx.legWalk[k] ? 'walk' : 'drive',
     durationSec: ctx.legSec[k]!,
     distanceM: ctx.legM[k]!,
-    cost: ctx.legCost[k]!,
+    cost: (d >= 0 ? ctx.legCostByTariff[ctx.dayTariff[d]!]! : ctx.legCost)[k]!,
   };
 }
 
@@ -141,6 +142,7 @@ export function simulate(
   let bad = 0;
   let lunch = ctx.meals && len > 0 && t < LUNCH.end;
   let dinner = ctx.meals && len > 0 && t < DINNER.end;
+  const legCost = ctx.legCostByTariff[ctx.dayTariff[d] ?? 0]!;
   let prev = s;
   for (let k = 0; k < len; k++) {
     const p = seq[k]!;
@@ -167,7 +169,7 @@ export function simulate(
     const li = prev * N + p;
     const L = ctx.legMin[li]!;
     travel += L;
-    cost += ctx.legCost[li]!;
+    cost += legCost[li]!;
     const arrive = t + L;
     visit(ctx, d, p, arrive);
     if (vWait > 0) pen += 0.5 * vWait;
@@ -187,7 +189,7 @@ export function simulate(
       if (vClosed === 2) warnings.push({ kind: 'closed-today' });
       rec.stops.push({
         placeId: ctx.nodeIds[p]!,
-        legIn: makeLeg(ctx, prev, p),
+        legIn: makeLeg(ctx, prev, p, d),
         arrive,
         depart: vDepart,
         dwellMin: ctx.dwell[p]!,
@@ -211,9 +213,9 @@ export function simulate(
     }
   }
   travel += LB;
-  cost += ctx.legCost[bi]!;
+  cost += legCost[bi]!;
   t += LB;
-  if (rec) rec.legBack = makeLeg(ctx, prev, e);
+  if (rec) rec.legBack = makeLeg(ctx, prev, e, d);
   out.back = t;
   out.travelMin = travel;
   out.cost = cost;

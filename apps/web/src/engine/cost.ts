@@ -256,6 +256,40 @@ export function tariffsByDay(
   return out;
 }
 
+const sameRate = (a: TaxiTariff, b: TaxiTariff): boolean => a.base === b.base && a.perKm === b.perKm && a.perMin === b.perMin && a.minimum === b.minimum;
+
+/**
+ * Per-day tariffs for the planner (`taxiByDay`), in the user's currency; undefined when every day uses the same
+ * tariff (the planner then needs nothing beyond `Settings.taxi`).
+ */
+export function taxiByDayFor(
+  stays: Stay[],
+  days: number,
+  places: Place[],
+  userCurrency: string,
+  fxRates?: Record<string, number>,
+): TaxiTariff[] | undefined {
+  if (stays.length < 2) return undefined;
+  const all = tariffsByDay(stays, days, places, userCurrency, fxRates).map((t) => ({ base: t.base, perKm: t.perKm, perMin: t.perMin, minimum: t.minimum }));
+  return all.every((t) => sameRate(t, all[0]!)) ? undefined : all;
+}
+
+/** Country codes whose local rates are in play on different days (more than one only when the tariffs differ). */
+export function taxiCountries(stays: Stay[], days: number, places: Place[]): string[] {
+  if (stays.length < 2) return [];
+  const seen: string[] = [];
+  const rates: TaxiTariff[] = [];
+  for (let d = 0; d < days; d++) {
+    const s = stayForNight(stays, d === 0 ? 0 : d - 1);
+    const cc = s ? stayCountry(s, places)?.toUpperCase() : undefined;
+    if (!cc || seen.includes(cc)) continue;
+    seen.push(cc);
+    const t = tariffFor(cc, 'USD');
+    rates.push(t);
+  }
+  return rates.some((t) => !sameRate(t, rates[0]!)) ? seen : [];
+}
+
 /**
  * The single tariff for Settings.taxi: the first stay's country. Settings.taxi is one tariff for
  * the whole trip, so multi-country trips are priced with this one everywhere (see tariffsByDay).

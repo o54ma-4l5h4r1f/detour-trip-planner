@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FIXTURE, QUIET, syntheticTakeout } from './helpers';
+import { dragOnto, FIXTURE, QUIET, syntheticTakeout } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -119,7 +119,7 @@ test.describe('plan screen', () => {
     expect(dragDay).toBeGreaterThanOrEqual(0);
     await page.locator('.tabs .tab', { hasText: `Day ${dragDay + 1}` }).click();
     const names1 = await stopNames(page);
-    await page.getByTestId('stop').nth(2).dragTo(page.getByTestId('stop').nth(0));
+    await dragOnto(page, page.getByTestId('stop').nth(2), page.getByTestId('stop').nth(0));
     await expect.poll(() => stopNames(page)).toEqual([names1[2]!, names1[0]!, names1[1]!, ...names1.slice(3)]);
     // ...and onto a day tab
     const other = dragDay === 0 ? 1 : 0;

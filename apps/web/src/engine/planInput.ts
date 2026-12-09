@@ -1,5 +1,5 @@
 import { DEFAULT_VISIT_MIN, stayNodeId } from '@detour/shared';
-import type { DayAssignment, LatLng, Place, PlanInput, PlannerPlace, Settings, Stay, TravelMatrix } from '@detour/shared';
+import type { DayAssignment, LatLng, Place, PlanInput, PlannerPlace, Settings, Stay, TaxiTariff, TravelMatrix } from '@detour/shared';
 
 export interface EngineNode {
   id: string;
@@ -57,6 +57,7 @@ export interface BuildPlanInputArgs {
   previous?: DayAssignment[];
   dwellOverrides?: Record<string, number>;
   hold?: string[];
+  taxiByDay?: TaxiTariff[];
 }
 
 export function buildPlanInput(a: BuildPlanInputArgs): PlanInput {
@@ -69,5 +70,6 @@ export function buildPlanInput(a: BuildPlanInputArgs): PlanInput {
   if (a.previous) input.previous = a.previous;
   if (a.dwellOverrides) input.dwellOverrides = a.dwellOverrides;
   if (a.hold && a.hold.length) input.hold = a.hold;
+  if (a.taxiByDay) input.taxiByDay = a.taxiByDay;
   return input;
 }

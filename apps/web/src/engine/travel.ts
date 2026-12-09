@@ -44,18 +44,8 @@ export interface RefineResult {
   complete: boolean;
 }
 
-/** A leg of the current plan: the pair and the mode it is timed in. */
-export interface PlanLeg {
-  fromId: string;
-  toId: string;
-  mode: Mode;
-}
-
-/** Every leg shown in a plan: stops' incoming legs and each day's way back. */
-export function legsOfPlan(plan: { days: Array<{ stops: Array<{ legIn: PlanLeg }>; legBack: PlanLeg }> } | null): PlanLeg[] {
-  if (!plan) return [];
-  return plan.days.flatMap((d) => [...d.stops.map((s) => s.legIn), d.legBack]).filter((l) => l.fromId !== l.toId);
-}
+import { legsOfPlan, type PlanLeg } from './planLegs';
+export { legsOfPlan, type PlanLeg };
 
 export interface RefinePlanOptions {
   /** The legs of the plan as it is right now; asked again before every batch (the plan may have changed). */

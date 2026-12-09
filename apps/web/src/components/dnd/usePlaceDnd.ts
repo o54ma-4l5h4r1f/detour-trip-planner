@@ -1,3 +1,4 @@
+import { isPhone } from '../../lib/phone';
 import { useCallback, useReducer, useRef, type DragEvent, type HTMLAttributes } from 'react';
 
 /** Where a dragged place can land: a day (0-based) or the "Later" bucket (-1), optionally before a place. */
@@ -47,7 +48,7 @@ type Handlers = Pick<
   HTMLAttributes<HTMLElement>,
   'className' | 'onDragOver' | 'onDragLeave' | 'onDrop'
 > & { 'data-drop': number; 'data-before'?: string };
-type DragHandlers = Pick<HTMLAttributes<HTMLElement>, 'onDragStart' | 'onDragEnd'> & { draggable: true; 'data-pid': string };
+type DragHandlers = Pick<HTMLAttributes<HTMLElement>, 'onDragStart' | 'onDragEnd'> & { draggable: boolean; 'data-pid': string };
 
 export interface PlaceDnd {
   /** Id of the place being dragged, or null. */
@@ -72,7 +73,8 @@ export function usePlaceDnd(opts: { onDrop(id: string, target: DropTarget): void
 
   const dragProps = useCallback(
     (id: string): DragHandlers => ({
-      draggable: true,
+      // on a phone the page scrolls under the finger: native drag would take that over (the ↑ ↓ / "Move to…" controls move places)
+      draggable: !isPhone(),
       'data-pid': id,
       onDragStart: (e: DragEvent<HTMLElement>) => {
         // a nested draggable must not start its parent's drag

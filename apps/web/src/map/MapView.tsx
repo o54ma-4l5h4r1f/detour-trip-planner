@@ -9,11 +9,13 @@ import { loadBorder, loadWorld } from '../services/borders';
 import { createMap } from './createMap';
 import { PinLayer } from './pinLayer';
 import { BorderLayer } from './borderLayer';
-import { buildPopup } from './popup';
 import { PlanLayer, planFitPoints } from './planLayer';
 import { getEngine } from '../state/engine';
 import { planDayOf } from '../state/tripSelectors';
 import { disposeMap, isMapAlive, setMap } from './mapRegistry';
+import { isPhone } from '../lib/phone';
+import { useSheet } from '../state/sheet';
+import { buildPlacePopup } from './popupFor';
 
 declare global {
   interface Window {
@@ -24,6 +26,7 @@ declare global {
 
 /** Left padding so the map content clears the floating panel. */
 function panelPad(): number {
+  if (isPhone()) return 20; // the panel is a bottom sheet there, and the map is only the part above it
   const panel = document.getElementById('panel');
   const card = panel?.querySelector('.card');
   return card && panel && getComputedStyle(panel).display !== 'none' ? panel.offsetWidth + 50 : 70;
@@ -31,6 +34,8 @@ function panelPad(): number {
 
 /** Pixels a popup needs above its pin (type / must-see / stay / move-to rows). */
 const POPUP_ROOM = 230;
+/** Phone: height the detail card (and the gap above the sheet) takes at the bottom of the map. */
+const PHONE_CARD_ROOM = 230;
 
 export function MapView() {
   const el = useRef<HTMLDivElement>(null);
@@ -57,6 +62,11 @@ export function MapView() {
   const showPopup = (pl: Place): void => {
     const map = mapRef.current;
     if (!map || !pl.coords) return;
+    // phone: the details are a card on top of the sheet (a map popup would sit behind it)
+    if (isPhone()) {
+      useSheet.getState().openDetail(pl.id);
+      return;
+    }
     const st = useStore.getState();
     const isStay = st.stays.some((x) => x.placeId === pl.id);
     const day = st.step === 'setup' || st.step === 'plan' ? planDayOf(st.plan, pl.id) : null;
@@ -64,14 +74,7 @@ export function MapView() {
     let ver = placeRefs.current.get(pl);
     if (ver === undefined) placeRefs.current.set(pl, (ver = Math.random()));
     const key = `${ver}|${isStay}|${day}|${days}`;
-    const make = (): HTMLElement =>
-      buildPopup(pl, isStay, {
-        onMustSee: st.toggleMustSee,
-        onCategory: st.setCategory,
-        onStay: st.stayHere,
-        onUnlocate: st.unlocate,
-        ...(day !== null ? { moveTo: { days, current: day, onMove: (id: string, d: number) => useStore.getState().movePlaceTo(id, d) } } : {}),
-      });
+    const make = (): HTMLElement => buildPlacePopup(pl);
     if (popup.current?.id === pl.id && map.hasLayer(popup.current.popup)) {
       // only rebuild when something shown in the popup changed (keeps in-flight clicks intact)
       if (popup.current.key !== key) {
@@ -114,6 +117,9 @@ export function MapView() {
       onStayMoved: (i, at) => useStore.getState().moveStayTo(i, at),
     });
     // stay placement: a click on empty map makes a custom stay
+    // phone: the map is the part above the bottom sheet, so its size follows the sheet
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => isPhone() && isMapAlive(map) && map.invalidateSize({ pan: false })) : null;
+    ro?.observe(el.current);
     map.on('click', (e: L.LeafletMouseEvent) => {
       const st = useStore.getState();
       if (st.pick) st.placeStay({ name: 'Custom stay', coords: { lat: e.latlng.lat, lng: e.latlng.lng } });
@@ -137,6 +143,7 @@ export function MapView() {
     }, 50);
     return () => {
       clearTimeout(t);
+      ro?.disconnect();
       mapRef.current = null;
       popup.current = null;
       delete window.__detourMap;
@@ -335,6 +342,15 @@ export function MapView() {
       );
     }
     const zoom = Math.max(map.getZoom(), 15);
+    if (isPhone()) {
+      // the sheet has just gone to its small stop: the map is taller now. The pin goes in the middle of what the card does not cover
+      map.invalidateSize({ animate: false });
+      const sz = map.getSize();
+      const cyP = (76 + Math.max(120, sz.y - PHONE_CARD_ROOM)) / 2;
+      const to = map.unproject(map.project(L.latLng(pl.coords.lat, pl.coords.lng), zoom).add([0, sz.y / 2 - cyP]), zoom);
+      map.flyTo(to, zoom, { duration: 0.6 });
+      return;
+    }
     // put the pin where its popup (above the pin) fits the part of the map no card covers:
     // right of the panel, left of the Discover sheet, above the planning board
     const at = L.latLng(pl.coords.lat, pl.coords.lng);

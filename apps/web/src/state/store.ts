@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import type { Category, LatLng, Place } from '@detour/shared';
+import { CATEGORY_LABEL, type Category, type LatLng, type Place } from '@detour/shared';
+import { clearHistory, recordAction, touchPlace } from './history';
 import type { ImportStats } from '../lib/importer';
 import { reduceEnrichment, unlocatePlace, type EnrichBatch, type EnrichMap } from '../lib/enrichMerge';
-import { getEngine } from './engine';
+import { engineReady, getEngine, whenEngine } from './engine';
 import { readLookupFlags, writeLookupFlags, type LookupFlags } from './lookupFlags';
 import { cityKey, placeCity, selectScope } from './selectors';
 import { DEFAULT_FILTERS, type DiscoverFilters } from '../screens/discover/filters';
@@ -180,6 +181,7 @@ export const useStore = create<State>()((set, get) => ({
   loadImport: (places, unresolved, importStats) =>
     {
     resetTripRuntime();
+    clearHistory();
     set({ ...emptyData(), ...emptyTrip(), places, unresolved, importStats, step: 'import', q: '' });
   },
 
@@ -204,10 +206,22 @@ export const useStore = create<State>()((set, get) => ({
   clearCategories: () => set({ cats: {} }),
   setQuery: (q) => set({ q }),
 
-  toggleMustSee: (id) =>
-    set({ places: mapPlace(get().places, id, (p) => ({ ...p, mustSee: !p.mustSee })) }),
-  setCategory: (id, category) =>
-    set({ places: mapPlace(get().places, id, (p) => ({ ...p, category, categorySource: 'manual' })) }),
+  toggleMustSee: (id) => {
+    const p = get().places.find((x) => x.id === id);
+    if (!p) return;
+    touchPlace(id);
+    recordAction(get, { label: `${p.mustSee ? 'unmark' : 'mark'} ${p.name.slice(0, 80)} as must-see`, pid: id }, () =>
+      set({ places: mapPlace(get().places, id, (x) => ({ ...x, mustSee: !x.mustSee })) }),
+    );
+  },
+  setCategory: (id, category) => {
+    const p = get().places.find((x) => x.id === id);
+    if (!p) return;
+    touchPlace(id);
+    recordAction(get, { label: `change the type of ${p.name.slice(0, 80)} to ${CATEGORY_LABEL[category]}`, pid: id }, () =>
+      set({ places: mapPlace(get().places, id, (x) => ({ ...x, category, categorySource: 'manual' })) }),
+    );
+  },
 
   addStayCandidate: (id) => {
     const p = get().places.find((x) => x.id === id);
@@ -221,6 +235,8 @@ export const useStore = create<State>()((set, get) => ({
   setStep: (step) => {
     const s = get();
     if (TRIP_STEPS.includes(step) && selectScope(s).length === 0) return;
+    // the planner is a separate chunk: a trip step opens as soon as it has loaded
+    if (TRIP_STEPS.includes(step) && !engineReady()) return whenEngine(() => get().setStep(step));
     set({ step, pick: null, discoverSel: null, planView: step === 'plan' ? s.planView : 'all' });
     if (TRIP_STEPS.includes(step)) get().ensureTrip();
   },
@@ -233,11 +249,13 @@ export const useStore = create<State>()((set, get) => ({
 
   startOver: () => {
     resetTripRuntime();
+    clearHistory();
     set({ ...emptyData(), ...emptyTrip(), step: 'import', q: '', hotId: null, hoverCC: null, hoverCity: null });
   },
 
   applyEnrichment: (batch) => {
     const s = get();
+    if (s.stays.length > 0 && !engineReady()) return whenEngine(() => get().applyEnrichment(batch));
     const out = reduceEnrichment(s, batch);
     if (!out.changed && out.cities === s.cities && out.countries === s.countries) return;
     const keyBefore = s.scopeKey === scopeKeyOf(s);
@@ -264,6 +282,7 @@ export const useStore = create<State>()((set, get) => ({
 
   unlocate: (id) => {
     const s = get();
+    if (s.stays.length > 0 && !engineReady()) return whenEngine(() => get().unlocate(id));
     const p = s.places.find((x) => x.id === id);
     if (!p || p.coordsSource !== 'lookup' || p.source === 'discover') return;
     const keyBefore = s.scopeKey === scopeKeyOf(s);
@@ -285,6 +304,7 @@ export const useStore = create<State>()((set, get) => ({
 
   loadTrip: (t) => {
     resetTripRuntime();
+    clearHistory();
     const step = t.assignments.length > 0 && t.stays.length > 0 ? 'plan' : 'explore';
     // places the user added from Discover stay in "didn't fit" until they are moved or a re-plan is asked for
     const held = new Set(t.places.filter((p) => p.source === 'discover').map((p) => p.id));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { haversineM, stayNodeId } from '@detour/shared';
-import type { DayAssignment, PlanInput, WeeklyHours } from '@detour/shared';
+import type { DayAssignment, PlanInput, TaxiTariff, WeeklyHours } from '@detour/shared';
 import { plan, schedule, straightLineMatrix, tidyDay } from './index';
 import { H, baseSettings, everyDay, lineInput, lineMatrix, place, stay } from './fixtures';
 
@@ -601,5 +601,66 @@ describe('empty days are never late', () => {
     expect(r.days[1]!.lateMin).toBeGreaterThan(0);
     expect(r.days[0]!.lateMin).toBe(0);
     expect(r.days[2]!.lateMin).toBe(0);
+  });
+});
+
+describe('per-day taxi tariff (multi-country trips)', () => {
+  const cheap = { base: 1, perKm: 0.5, perMin: 0, minimum: 2 };
+  const dear = { base: 10, perKm: 2, perMin: 0, minimum: 20 };
+  // two stays far apart: day 0 starts at A, day 1 starts at B (night 0 spent at A; night 1 from B)
+  const input = (over: Partial<PlanInput> = {}): PlanInput => ({
+    places: [place('a'), place('b')],
+    stays: [stay('A', 0), stay('B', 1)],
+    settings: baseSettings({ days: 3, taxi: cheap, walkLimitMin: 1 }),
+    travel: lineMatrix([
+      [stayNodeId('A'), 0],
+      [stayNodeId('B'), 100],
+      ['a', 1],
+      ['b', 101],
+    ]),
+    ...over,
+  });
+  const a = day('a');
+  const b = day('b');
+
+  it('is unchanged without taxiByDay', () => {
+    const r = schedule([a, day(), b], [], input());
+    expect(r.days[0]!.stops[0]!.legIn.cost).toBe(2); // minimum fare of the single tariff
+    expect(r.days[2]!.stops[0]!.legIn.cost).toBe(2);
+  });
+
+  it('prices each driven leg with the tariff of its own day', () => {
+    // night 0 at A: day 0 starts at A, day 1 starts at A (night 0), day 2 starts at B (night 1)
+    const r = schedule([a, day(), b], [], input({ taxiByDay: [cheap, cheap, dear] }));
+    expect(r.days[0]!.stops[0]!.legIn.cost).toBe(2);
+    expect(r.days[0]!.legBack.cost).toBe(2);
+    expect(r.days[2]!.stops[0]!.legIn.cost).toBe(20);
+    expect(r.days[2]!.cost).toBeGreaterThan(r.days[0]!.cost);
+    expect(r.totals.cost).toBeCloseTo(r.days.reduce((s, d) => s + d.cost, 0), 6);
+  });
+
+  it('a stay that changes the day prices that day by its start stay', () => {
+    const withTariffs = (fromNightB: number, tariffs: TaxiTariff[]) =>
+      schedule([a, day(), b], [], input({ stays: [stay('A', 0), stay('B', fromNightB)], taxiByDay: tariffs }));
+    // B from night 1: day 2 starts at B -> dear; B from night 2 would start day 3, so day 2 still starts at A
+    const early = withTariffs(1, [cheap, cheap, dear]);
+    expect(early.days[2]!.startStayId).toBe('B');
+    expect(early.days[2]!.stops[0]!.legIn.cost).toBe(20);
+    const late = withTariffs(1, [cheap, cheap, cheap]);
+    expect(late.days[2]!.stops[0]!.legIn.cost).toBe(2);
+  });
+
+  it('days without an entry use settings.taxi; walking stays free', () => {
+    const r = schedule([a, day(), b], [], input({ taxiByDay: [cheap] }));
+    expect(r.days[2]!.stops[0]!.legIn.cost).toBe(2);
+    const w = schedule([a], [], input({ settings: baseSettings({ days: 1, taxi: cheap, walkLimitMin: 600 }), taxiByDay: [dear] }));
+    expect(w.totals.cost).toBe(0);
+  });
+
+  it('the optimiser and the budget flag use the mixed tariffs', () => {
+    const p = plan(input({ settings: baseSettings({ days: 3, taxi: cheap, walkLimitMin: 1, transportBudget: 30 }), taxiByDay: [cheap, cheap, dear] }));
+    const sum = p.days.reduce((s, d) => s + d.cost, 0);
+    expect(p.totals.cost).toBeCloseTo(sum, 6);
+    expect(p.totals.overBudget).toBe(sum > 30);
   });
 });

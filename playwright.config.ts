@@ -27,11 +27,11 @@ export default defineConfig({
   },
   projects: preview
     ? [
-        { name: 'app', testMatch: /(basepath|xss|privacy)\.spec\.ts/ },
+        { name: 'app', testMatch: /(basepath|xss|privacy|bundle)\.spec\.ts/ },
         { name: 'google-csp', testMatch: /googlecsp\.spec\.ts/, use: { baseURL: url(GCSP_PORT) } },
       ]
     : [
-        { name: 'app', testMatch: /(xss|privacy|explore|setup|plan|board|boardphoto|discover|enrich|share|robust|design|google|export)\.spec\.ts/ },
+        { name: 'app', testMatch: /(xss|privacy|explore|setup|plan|board|boardphoto|discover|enrich|share|robust|design|google|export|undo|phone)\.spec\.ts/ },
         { name: 'google-off', testMatch: /googleoff\.spec\.ts/, use: { baseURL: url(OFF_PORT) } },
       ],
   webServer: preview

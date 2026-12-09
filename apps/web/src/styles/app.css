@@ -258,3 +258,180 @@ body[data-theme=dark] .hbd::after{background:color-mix(in srgb,var(--solid) 66%,
   .pd-foot{margin-top:14pt;padding-top:5pt;border-top:.5pt solid #000;font-size:7.5pt}
 }
 .tmenu .ttext{height:auto;resize:vertical;font:11.5px/1.35 'JetBrains Mono',monospace}
+
+/* undo / redo */
+.undoredo{display:inline-flex;gap:6px;align-items:center}
+.cb:disabled{opacity:.4;cursor:default}.cb:disabled:hover{background:var(--soft)}
+.undo-toast{position:fixed;top:76px;right:16px;z-index:1040;margin:0;width:max-content;max-width:min(340px,calc(100vw - 32px));box-shadow:var(--shadow);background:linear-gradient(var(--soft),var(--soft)),var(--solid)}
+.undo-toast{pointer-events:none}
+.undo-toast .link{pointer-events:auto}
+
+/* ───────────────────────────────────────────── phone ─────────────────────────────────────────────
+   <= 600 px wide (the media query in lib/phone.ts). Nothing above 600 px is touched: every rule below sits inside the
+   query. Map on top, the active panel as a bottom sheet with three stops (body[data-sheet] = peek | half | full),
+   top bar = brand + step switcher + overflow menu, controls >= 44 px, inputs 16 px, text >= 12 px. */
+@media (max-width:600px){
+  body{
+    --top-h:calc(60px + env(safe-area-inset-top));
+    --sheet-peek:calc(92px + env(safe-area-inset-bottom));
+    --sheet-half:56vh;
+    --sheet-full:calc(100vh - var(--top-h));
+    --sheet-h:var(--sheet-half);
+    -webkit-text-size-adjust:100%;touch-action:manipulation;overscroll-behavior:none
+  }
+  @supports (height:100dvh){body{--sheet-half:56dvh;--sheet-full:calc(100dvh - var(--top-h))}}
+  body[data-sheet=peek]{--sheet-h:var(--sheet-peek)}
+  body[data-sheet=half]{--sheet-h:var(--sheet-half)}
+  body[data-sheet=full]{--sheet-h:var(--sheet-full)}
+  input,select,textarea{font-size:16px}
+  input[type=text],input[type=date],input[type=time],input[type=number]{min-height:44px}
+
+  /* top bar */
+  #top{top:calc(8px + env(safe-area-inset-top));left:8px;right:8px;gap:6px}
+  .brand{width:auto;min-height:44px;padding:0 12px;font-size:22px;align-items:center;flex:none}
+  .brand small{display:none}
+  .steps.phone{margin:0 auto;padding:2px;gap:0;flex:1;min-width:0;justify-content:space-between;max-width:260px}
+  .steps.phone button{min-width:44px;min-height:44px;padding:0;justify-content:center;font-size:22px;line-height:1}
+  .steps.phone .cur{display:flex;gap:6px;align-items:center;font-weight:600;font-size:13px;white-space:nowrap;padding:0 4px;min-width:0;overflow:hidden}
+  .steps.phone .cur i{font:600 12px 'JetBrains Mono',monospace;font-style:normal;opacity:.7}
+  .tbtn{min-height:44px;min-width:44px;padding:0 16px;font-size:14px}
+  .tbtn.more{padding:0;font-size:22px;line-height:1;flex:none}
+  #more{position:fixed;top:calc(60px + env(safe-area-inset-top));right:8px;z-index:1250;width:min(260px,calc(100vw - 16px));padding:8px;gap:8px;display:grid;pointer-events:auto;max-height:none;overflow:visible;backdrop-filter:none;background:var(--solid)}
+  #more .tbtn,#more .tmenu-wrap{width:100%}
+  #more .tbtn{background:var(--soft);box-shadow:none;text-align:left}
+  .tmenu{position:fixed;left:8px;right:8px;top:calc(60px + env(safe-area-inset-top));width:auto;max-height:calc(100vh - var(--top-h) - 16px);overflow:auto;z-index:1300}
+  .tmenu [role=menuitem]{min-height:44px;display:flex;align-items:center;font-size:14px}
+  .tmenu .tnote,.tmenu .tprivacy p,.tmenu .tgoogle p{font-size:12px}
+  .tmenu .tlink,.tmenu .btn{min-height:44px}
+
+  /* the panel is a bottom sheet */
+  #panel{top:auto;left:0;right:0;bottom:0;width:100%;height:var(--sheet-h);transition:height .22s ease}
+  body[data-dragging] #panel,body[data-dragging] #grab{transition:none}
+  #panel .card{height:100%;max-height:100%;border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  body[data-persist] #panel{bottom:0}
+  body[data-sheet-on] #map{bottom:auto;height:calc(100vh - var(--sheet-h) + 24px)}
+  @supports (height:100dvh){body[data-sheet-on] #map{height:calc(100dvh - var(--sheet-h) + 24px)}}
+  #grab{position:fixed;left:0;right:0;bottom:calc(var(--sheet-h) - 22px);height:44px;z-index:1060;display:flex;justify-content:center;pointer-events:none;transition:bottom .22s ease}
+  #grab button{pointer-events:auto;width:160px;height:44px;display:grid;place-items:center;touch-action:none;border-radius:22px}
+  #grab i{width:44px;height:5px;border-radius:3px;background:var(--mute);opacity:.6}
+  #panel .phead{padding:22px 16px 10px}
+  .phead h1{font-size:28px}
+  .pbody{padding:4px 16px 14px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .pfoot{padding:10px 16px}
+  .btn{min-height:48px;padding:0 16px;display:grid;place-items:center}
+  .btn.ghost{padding:0 16px}
+  .ptoggle{top:calc(var(--top-h) + 4px);left:8px}
+  .leaflet-bottom{margin-bottom:52px}
+  .leaflet-bar a{width:44px!important;height:44px!important;line-height:44px!important}
+  body:has(#sheet) .leaflet-bottom.leaflet-right{right:0}
+  .persist-note{left:8px;right:8px;width:auto;max-width:none;bottom:calc(var(--sheet-h) + 30px)}
+  .undo-toast{top:calc(var(--top-h) + 4px);right:8px;left:8px;max-width:none;width:auto}
+  #pickbar{top:calc(var(--top-h) + 4px);width:calc(100% - 16px);display:none;text-align:center;font-size:13px;border-radius:16px;padding:8px 12px}
+  .pick #pickbar{display:flex;gap:10px;align-items:center;justify-content:center}
+  #pickbar button{min-height:44px;padding:0 14px;border-radius:99px;background:rgba(0,0,0,.22);font-weight:600}
+
+  /* import */
+  #veil{padding:calc(var(--top-h) + 8px) 16px 24px;place-items:start center}
+  .imp{display:flex;flex-direction:column;gap:20px}
+  /* the drop zone comes right after the headline, the how-to steps after it */
+  .imp>div:first-child{display:contents}
+  .imp h1{order:1;margin:0}
+  .imp>div:first-child>p:first-of-type{order:2;margin:0}
+  .imp .drop{order:3}
+  .imp ol{order:4}
+  .imp>div:first-child>p.mute{order:5;margin:0}
+  .imp h1{font-size:clamp(34px,10vw,44px)}
+  .imp p{font-size:15px}
+  .dz{padding:28px 16px}
+  .dz .big{font-size:30px}
+  .impacts .btn{min-height:48px}
+
+  /* sizes: nothing below 12 px, every control >= 44 px, nothing that needs hover */
+  .cc,.imp li i,.tag,.lbl,.stats div,.times span,.chip span,.cb,.sr em,.pin.stay,.bleg,.bend,.colh .cst,.tl.leg .c,.persist-note,.dnote.quiet,.tile-note{font-size:12px}
+  .stats{gap:6px}.stats b{font-size:22px}
+  .crow{min-height:56px}
+  .chips{padding-left:0}
+  .chip{min-height:44px;padding:0 14px;font-size:13px}
+  .prow{height:auto;min-height:60px;grid-template-columns:44px 1fr auto}
+  .star{width:44px;height:44px;font-size:20px}
+  .stepper button{width:56px;height:48px;font-size:22px}
+  .stepper b{font-size:26px}
+  .seg button{min-height:44px;padding:0 8px}
+  .mini button{width:44px;height:44px;font-size:18px}
+  .mini{gap:6px;font-size:13px}
+  .cb{min-height:44px;padding:0 14px;font-size:13px}
+  .tab{min-height:44px;padding:0 14px;font-size:13px}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;margin-left:-16px;margin-right:-16px;padding:0 16px 4px;scrollbar-width:none}
+  .tog,.tog.on{width:56px;height:44px;background:none}
+  .tog::before{content:'';position:absolute;left:0;right:0;top:8px;height:28px;border-radius:99px;background:var(--line);transition:.15s}
+  .tog.on::before{background:var(--accent)}
+  .tog:after{top:12px;left:4px;width:20px;height:20px}
+  .tog.on:after{left:32px}
+  input[type=range]{height:44px;margin:0}
+  input[type=checkbox],input[type=radio]{width:24px;height:24px}
+  .add{min-height:44px;padding:0 14px;font-size:13px}
+  .link,button.link{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+  p>.link,.note>.link,.mute>.link,.dnote>.link{min-height:0;min-width:0;display:inline}
+  .undo-toast{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .undo-toast>.link{min-height:44px;min-width:44px;display:inline-flex;font-weight:700}
+  #stay-at-place{font-size:16px}
+  .tl.leg .navi{width:44px;height:44px;margin:-10px 0 -10px 4px}
+  .lbl button{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
+  .phead .hide,.dmaps [data-testid=print-plan]{display:none}
+  .sr{min-height:48px;grid-template-columns:20px 20px 1fr auto auto;cursor:default}
+  .sr .mv,.sr:hover .mv{width:auto;height:44px;min-width:44px;padding:0 8px;opacity:1;margin:0;font-size:16px;border-radius:10px}
+  .mvg{flex-wrap:wrap;gap:8px}
+  .mvg button,.mvg select{height:44px;min-width:44px;font-size:16px;border-radius:10px}
+  .mvg select{max-width:none;flex:1}
+  .stop .pn[role=button],.bc .pn[role=button]{min-height:44px;display:flex;align-items:center}
+  .stop,.sr,.bc{cursor:default}
+  .dh{min-height:64px}
+  .bq{opacity:1;flex-wrap:wrap;gap:8px}
+  .bq button,.bq select{height:44px;min-width:44px;font-size:16px;border-radius:10px}
+  .bc:not(.pic){padding:10px}
+  .dmaps{gap:8px;padding:8px 0 0}
+  .dmaps .link,.dmaps button.link{min-height:44px;padding:0 4px}
+  .phead .mapsl,.colh .mapsl{width:100%;display:grid;gap:8px}
+  .phead .mapsl a,.colh .mapsl a{display:grid;place-items:center;min-height:48px;border-radius:12px;background:var(--accent-fill);color:var(--on-accent);font-weight:600;font-size:15px;text-decoration:none}
+  body[data-theme=dark] #pickbar button{background:rgba(255,255,255,.34)}
+  .undoredo{gap:8px}
+  .sel{min-height:48px}
+  .pop .acts{gap:8px}
+  .pop .acts button,.pop .acts a,.pop select{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;font-size:14px}
+  .pop .acts select{font-size:16px}
+  .pop .loc button{min-height:44px;font-size:13px}
+
+  /* detail card (the popup, on top of the sheet) */
+  #pdetail{position:fixed;left:8px;right:8px;bottom:calc(var(--sheet-h) + 26px);z-index:1070;max-height:48vh;overflow:auto;padding:14px 56px 14px 16px;border-radius:18px;transition:bottom .22s ease}
+  #pdetail .x{top:4px;right:4px;width:44px;height:44px;font-size:24px;box-shadow:none;background:var(--soft)}
+  #pdetail .pop h3{margin-bottom:2px}
+
+  /* Discover */
+  .dfilters[hidden]{display:none}
+  .filters-btn{display:flex;width:100%;justify-content:space-between;align-items:center;min-height:48px;margin-top:10px;padding:0 14px;border-radius:12px;background:var(--soft);font-weight:600}
+  #sheet{top:0;left:0;right:0;bottom:0;width:100%;z-index:1300;padding-top:env(safe-area-inset-top)}
+  #sheet .card{border-radius:0;height:100%}
+  #sheet .x{top:calc(8px + env(safe-area-inset-top));left:8px;right:auto;width:auto;height:44px;padding:0 18px 0 14px;border-radius:99px;font-size:0;line-height:0;z-index:3}
+  #sheet .x::after{content:'← Back';font:600 14px 'Schibsted Grotesk',sans-serif}
+  .rc{grid-template-columns:64px 1fr auto;min-height:64px}
+  .rc .pn[role=button]{min-height:44px;display:flex;align-items:center}
+  #sheet .x::after{font-size:14px}
+  .ph.hero{height:200px}
+
+  /* planning board: one day per screen */
+  #board,body[data-persist] #board{left:0;right:0;bottom:0;top:var(--top-h);height:auto}
+  #board .card{height:100%;border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  .bhead{flex-wrap:wrap;gap:8px;padding:10px 12px}
+  .bhead .mute{display:none}
+  .bhead .serif{font-size:22px!important;flex:1}
+  .bdots{display:flex;gap:2px;justify-content:center;padding:2px 8px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+  .bdots button{flex:none;min-width:44px;height:44px;display:grid;place-items:center;border-radius:12px}
+  .bdots button i{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;font:600 13px 'JetBrains Mono',monospace;font-style:normal;border:2px solid transparent}
+  .bdots button[aria-current=true] i{box-shadow:0 0 0 2px var(--solid),0 0 0 4px var(--ink)}
+  .cols{scroll-snap-type:x mandatory;gap:0;padding:0;overscroll-behavior-x:contain}
+  .col{flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always;border-radius:0;border-width:0 0 0 0}
+  .colh{padding:10px 14px}
+  .colb{padding:10px 14px 24px}
+  .bc{cursor:default}
+  .dn{width:40px;height:40px}
+}

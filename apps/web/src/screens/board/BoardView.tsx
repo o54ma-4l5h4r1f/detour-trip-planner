@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DayMapsLinks } from '../../components/DayMapsLinks';
+import { UndoRedo } from '../../components/UndoRedo';
 import { RatingTag } from '../../components/RatingTag';
 import { CATEGORIES, CATEGORY_LABEL, type Category } from '@detour/shared';
 import { CategoryIcon } from '../../components/CategoryIcon';
@@ -13,6 +14,7 @@ import { refocus } from '../plan/PlanContext';
 import { applyFocusIntent, setFocusIntent } from '../../state/focusIntent';
 import type { Place } from '@detour/shared';
 import { useLoadedPhoto } from './cardPhoto';
+import { useIsPhone } from '../../lib/phone';
 import { buildBoard, type BoardCard, type BoardColumn } from './model';
 
 /** Intrinsic size hint of card images (aspect 16:10) so the layout never shifts. */
@@ -234,6 +236,17 @@ export default function BoardView() {
   const [wx, setWx] = useState<ReadonlyArray<DayWeather | null>>([]);
   const [said, setSaid] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  const phone = useIsPhone();
+  const colsRef = useRef<HTMLDivElement>(null);
+  const [activeCol, setActiveCol] = useState(0);
+  const onColsScroll = (): void => {
+    const el = colsRef.current;
+    if (el && el.clientWidth > 0) setActiveCol(Math.round(el.scrollLeft / el.clientWidth));
+  };
+  const goToCol = (i: number): void => {
+    const el = colsRef.current;
+    el?.scrollTo({ left: i * el.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
 
   // weather per day (cached by the engine; nothing is shown when it is unavailable)
   useEffect(() => {
@@ -316,6 +329,7 @@ export default function BoardView() {
             Planning board
           </span>
           <span className="mute">Drag cards between days, or onto a card to slot in before it. Times and the map update as you go.</span>
+          <UndoRedo />
           <button
             type="button"
             className="btn ghost"
@@ -330,7 +344,19 @@ export default function BoardView() {
             Close board
           </button>
         </div>
-        <div className="cols" tabIndex={0} role="group" aria-label="Days, scroll sideways with the arrow keys" data-testid="board-cols">
+        {phone && (
+          <div className="bdots" role="group" aria-label="Go to a day" data-testid="board-dots">
+            {board.columns.map((c) => (
+              <button key={c.day} type="button" aria-label={`Day ${c.day + 1}`} aria-current={activeCol === c.day} data-dot={c.day} onClick={() => goToCol(c.day)}>
+                <i style={{ background: c.colour, color: inkOn(c.colour) }}>{c.day + 1}</i>
+              </button>
+            ))}
+            <button type="button" aria-label="Later, didn’t fit" aria-current={activeCol === board.columns.length} data-dot="later" onClick={() => goToCol(board.columns.length)}>
+              <i style={{ background: 'var(--soft)', color: 'var(--mute)' }}>{board.later.length}</i>
+            </button>
+          </div>
+        )}
+        <div className="cols" ref={colsRef} onScroll={onColsScroll} tabIndex={0} role="group" aria-label="Days, scroll sideways with the arrow keys" data-testid="board-cols">
           {board.columns.map((c) => (
             <Column key={c.day} col={c} days={days} dnd={dnd} onNudge={doNudge} onMove={doMove} onTidy={tidy} onLock={lock} />
           ))}

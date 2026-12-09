@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Detour — trip planner for your saved places</title>
     <!--
       Content-Security-Policy. Every directive is as tight as the app allows:
@@ -25,6 +25,9 @@
       content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self'; frame-src https://accounts.google.com; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.private.coffee https://overpass.kumi.systems https://*.wikipedia.org https://www.wikidata.org https://query.wikidata.org https://commons.wikimedia.org https://routing.openstreetmap.de https://valhalla1.openstreetmap.de https://api.open-meteo.com https://archive-api.open-meteo.com https://api.frankfurter.dev https://places.googleapis.com https://accounts.google.com; base-uri 'self'; form-action 'none'; object-src 'none'"
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <!-- the two faces above the fold on Import (headline serif, body sans): fetched with the page, not after the script -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/../../node_modules/@fontsource/schibsted-grotesk/files/schibsted-grotesk-latin-400-normal.woff2" />
   </head>
   <body>
     <div id="root"></div>

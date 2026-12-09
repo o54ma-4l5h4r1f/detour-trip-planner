@@ -9,6 +9,7 @@ import { useStore } from '../../state/store';
 import { stayCity } from '../../state/tripSlice';
 import { selectDayViews } from '../../state/tripSelectors';
 import { DayMapsLinks } from '../../components/DayMapsLinks';
+import { UndoRedo } from '../../components/UndoRedo';
 import { useItineraryDay } from '../../lib/itinerary/select';
 import { PlanTabs } from './PlanTabs';
 import { usePlan, useRoving } from './PlanContext';
@@ -320,6 +321,7 @@ export function DayDetail({ d }: { d: number }) {
         </div>
         <div className="dmaps">
           <DayMapsLinks day={d} />
+          <UndoRedo />
         </div>
         <PlanTabs days={plan.days.length} />
       </div>

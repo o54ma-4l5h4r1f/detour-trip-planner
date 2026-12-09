@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../state/store';
+import { useIsPhone } from '../lib/phone';
 import { anyCountry, countByCountry, selectScope } from '../state/selectors';
 import { CountryList } from '../components/CountryList';
 import { TypeFilter } from '../components/TypeFilter';
@@ -11,6 +12,7 @@ import { LookupsNotice } from '../components/LookupsNotice';
 export function ExploreScreen() {
   const { places, countries, cities, cats, setStep } = useStore();
   const [open, setOpen] = useState(true);
+  const phone = useIsPhone();
   const nCountries = useMemo(() => countByCountry(places).length, [places]);
   const scope = useMemo(() => selectScope({ places, countries, cities, cats }), [places, countries, cities, cats]);
   const any = anyCountry({ countries });
@@ -30,7 +32,7 @@ export function ExploreScreen() {
             {places.length} places across {nCountries} {nCountries === 1 ? 'country' : 'countries'}
           </h1>
           <p>
-            Pick where this trip goes. Hover a city to see it on the map.{' '}
+            Pick where this trip goes. {phone ? 'Tap' : 'Hover'} a city to see it on the map.{' '}
             <button type="button" className="link hide" aria-expanded="true" onClick={() => setOpen(false)}>
               Hide panel
             </button>

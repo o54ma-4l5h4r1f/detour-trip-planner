@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { fmtTime, type Settings } from '@detour/shared';
-import { formatMoney } from '../engine';
+import { formatMoney, taxiCountries } from '../engine';
 import { MAX_DAYS, MIN_DAYS } from '../lib/constants';
 import { currencySymbol, fitWindow, parseTime, type WindowNote } from '../lib/format';
 import { selectScope } from '../state/selectors';
@@ -51,6 +51,7 @@ export function SetupScreen() {
   const [note, setNote] = useState<WindowNote>(null);
   const scope = useMemo(() => selectScope({ places, countries, cities, cats }), [places, countries, cities, cats]);
   const cityNames = useMemo(() => [...new Set(scope.map((p) => p.city).filter((c): c is string => !!c))], [scope]);
+  const taxiCc = useMemo(() => taxiCountries(stays, settings.days, places), [stays, settings.days, places]);
   const stayCities = useMemo(() => stays.map((st) => stayCity(st, places)), [stays, places]);
   const symbol = currencySymbol(settings.currency);
   const canAddStay = settings.days >= MIN_DAYS_FOR_EXTRA_STAY;
@@ -301,6 +302,11 @@ export function SetupScreen() {
               />
             </span>
           </div>
+          {taxiCc.length > 1 && (
+            <div className="mute" style={{ fontSize: 12 }} data-testid="taxi-countries">
+              Taxi estimates use local rates per country ({taxiCc.join(', ')})
+            </div>
+          )}
           <Live />
         </div>
         <div className="pfoot">

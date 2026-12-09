@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import path from 'node:path';
 
 export const FIXTURE = path.resolve(process.cwd(), 'fixtures/Saved Places.json');
@@ -85,4 +85,38 @@ export async function openSynthPlan(page: Page, n = 14, step: 'setup' | 'plan' =
  */
 export async function isolateNetwork(page: Page): Promise<void> {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (r) => r.abort());
+}
+
+/**
+ * A real-mouse drag of `src` onto `dst` that never lets the test harness scroll mid-gesture. Playwright's own
+ * `dragTo` scrolls the target into view *after* the button is pressed; when that scrolls the panel, the element under the
+ * pointer changes before the browser starts the drag and a different place is dragged. Here both ends are brought on
+ * screen first (and asserted to be), then the pointer goes down, moves and releases without any scrolling.
+ */
+export async function dragOnto(page: Page, src: Locator, dst: Locator): Promise<void> {
+  await dst.scrollIntoViewIfNeeded();
+  await src.scrollIntoViewIfNeeded();
+  // centre both ends in the scroller (the panel body or a board column) so neither is clipped
+  const ends = [(await src.boundingBox())!, (await dst.boundingBox())!];
+  const mid = (Math.min(...ends.map((r) => r.y)) + Math.max(...ends.map((r) => r.y + r.height))) / 2;
+  await src.evaluate((el, m) => {
+    let p: HTMLElement | null = el.parentElement;
+    while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+    if (!p) return;
+    const r = p.getBoundingClientRect();
+    p.scrollTop += m - (r.top + r.height / 2);
+  }, mid);
+  const vp = page.viewportSize()!;
+  const a = (await src.boundingBox())!;
+  const b = (await dst.boundingBox())!;
+  for (const r of [a, b]) {
+    expect(r.y).toBeGreaterThanOrEqual(0);
+    expect(r.y + r.height).toBeLessThanOrEqual(vp.height);
+  }
+  // grab and drop on the title line (a card's icon is a transparent Move select and would swallow the press)
+  await page.mouse.move(a.x + 90, a.y + 16);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 94, a.y + 20, { steps: 2 });
+  await page.mouse.move(b.x + 90, b.y + 16, { steps: 8 });
+  await page.mouse.up();
 }

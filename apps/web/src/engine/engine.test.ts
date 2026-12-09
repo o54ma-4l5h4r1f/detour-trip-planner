@@ -133,4 +133,24 @@ describe('engine', () => {
     const taxi = await eng.resolveTaxi({ places: [place('a', 41, 29, { countryCode: 'JP' })], stays: [stay('s', 41, 29)] }, 'USD');
     expect(taxi.base).toBeGreaterThan(0);
   });
+
+  it('prices every driven leg with the tariff of the day start stay country (taxiByDay)', () => {
+    const eng = createTripEngine(deps());
+    const base = mkState({
+      places: [place('a', 40.0, 10.0, { countryCode: 'TR' }), place('b', 40.3, 10.3, { countryCode: 'GR' }), place('c', 40.31, 10.31, { countryCode: 'GR' })],
+      stays: [stay('s1', 40.001, 10.001), stay('s2', 40.301, 10.301, 1)],
+      settings: settings({ days: 3, walkLimitMin: 1, taxi: { base: 1, perKm: 0.1, perMin: 0, minimum: 1 } }),
+    });
+    const arr = [{ placeIds: ['a'], locked: false }, { placeIds: [], locked: false }, { placeIds: ['b', 'c'], locked: false }];
+    const flat = eng.reschedule(base, arr, []);
+    const mixed = eng.reschedule({ ...base, taxiByDay: [
+      { base: 1, perKm: 0.1, perMin: 0, minimum: 1 },
+      { base: 1, perKm: 0.1, perMin: 0, minimum: 1 },
+      { base: 50, perKm: 5, perMin: 0, minimum: 50 },
+    ] }, arr, []);
+    expect(mixed.days[0]!.cost).toBe(flat.days[0]!.cost); // day 1 starts at the first stay: unchanged
+    expect(mixed.days[2]!.cost).toBeGreaterThan(flat.days[2]!.cost * 10);
+    expect(mixed.totals.cost).toBeCloseTo(mixed.days.reduce((n, d) => n + d.cost, 0), 6);
+    expect(eng.replan({ ...base, taxiByDay: [base.settings.taxi, base.settings.taxi, base.settings.taxi] }).totals.cost).toBeGreaterThanOrEqual(0);
+  });
 });
