@@ -128,6 +128,8 @@ export interface Place {
   wikidata?: string;
   /** Commons file page URLs for the photos, same order. */
   photoCredits?: string[];
+  /** 0..100 prominence from open data (Wikidata sitelinks, Nominatim importance); picks a day's cover photo. */
+  popularity?: number;
 }
 
 // ───────────────────────── Trip setup ─────────────────────────

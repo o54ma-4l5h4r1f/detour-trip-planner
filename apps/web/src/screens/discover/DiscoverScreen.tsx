@@ -14,7 +14,7 @@ import { stayCity } from '../../state/tripSlice';
 import { planDayOf } from '../../state/tripSelectors';
 import { engineLeg } from './engineLeg';
 import { fitsYourTrip } from './fits';
-import { DIST_MAX, DIST_MIN, DISCOVER_TYPES } from './filters';
+import { DEFAULT_FILTERS, DIST_MAX, DIST_MIN, DISCOVER_TYPES } from './filters';
 import { appFetcher, useElapsed, useSeen } from './hooks';
 import { legInfo, legText } from './legs';
 import {
@@ -27,6 +27,7 @@ import {
   popularityBand,
   POPULARITY_NOTE,
   radiusBucket,
+  resultsHeading,
   sortOptions,
   sourceLine,
   stayContext,
@@ -111,7 +112,7 @@ export function DiscoverScreen() {
   const streaming = typeof (getPlaces() as { nearbyStream?: unknown }).nearbyStream === 'function';
   const line =
     snap.sources.length > 0
-      ? sourceLine(snap.sources, snap.status !== 'loading', base.length)
+      ? sourceLine(snap.sources, snap.status !== 'loading', base.length, { everydayCoverage: snap.everydayCoverage })
       : streaming && snap.status === 'loading'
         ? ({ tone: 'loading', text: 'Searching Wikipedia, Wikidata and OpenStreetMap…', retry: false } as const)
         : null;
@@ -120,6 +121,13 @@ export function DiscoverScreen() {
     () => (center ? applyFilters(allRows, f, { caps, center, scope }) : []),
     [allRows, f, caps, center?.lat, center?.lng, scope],
   );
+
+  // places in range with the default filters: what "Clear filters" brings back
+  const inRange = useMemo(
+    () => (center ? applyFilters(allRows, { ...DEFAULT_FILTERS, dist: f.dist, sort: f.sort }, { caps, center, scope }).length : 0),
+    [allRows, f.dist, f.sort, caps, center?.lat, center?.lng, scope],
+  );
+  const clearFilters = (): void => setDiscover({ ...DEFAULT_FILTERS, dist: f.dist, sort: f.sort, more: f.more });
 
   // ───── selection and sheet ─────
   const invoker = useRef<HTMLElement | null>(null);
@@ -225,6 +233,7 @@ export function DiscoverScreen() {
   const loading = snap.status === 'loading';
   const idle = snap.status === 'idle';
   const n = rows.length;
+  const heading = resultsHeading(n, inRange, loading);
   const moreLabel = ['ratings count', 'price', 'planning', 'sort'].filter((x) => (x === 'ratings count' ? caps.ratings : x === 'price' ? caps.price : true)).join(', ');
 
   return (
@@ -379,16 +388,26 @@ export function DiscoverScreen() {
             </div>
 
             <div id="dres" aria-live="polite" aria-busy={loading}>
-              <div className="lbl">{loading && n === 0 ? 'Searching…' : `${n} place${n === 1 ? '' : 's'} match`}</div>
+              <div className="lbl" data-testid="discover-count">
+                {heading.text}
+                {heading.filtered && (
+                  <>
+                    {' '}
+                    <button type="button" className="link" onClick={clearFilters}>
+                      Clear filters
+                    </button>
+                  </>
+                )}
+              </div>
               {loading && line && (
-                <div className="note ok" role="status" data-testid="discover-loading">
+                <div className="dnote quiet" role="status" data-testid="discover-loading">
                   {line.text}
                   <span className="mono"> · {elapsed ?? 0} s</span>
                 </div>
               )}
               {loading && !line && (
-                <div className="note ok" role="status" data-testid="discover-loading">
-                  Searching OpenStreetMap… this public service can take up to a minute
+                <div className="dnote quiet" role="status" data-testid="discover-loading">
+                  Searching public map data… this can take up to a minute
                   <span className="mono"> · {elapsed ?? 0} s</span>
                   {snap.total > 1 && snap.done > 0 && <span> · {snap.done} of {snap.total} categories</span>}
                   {snap.attempt > 0 && <span> · retry {snap.attempt} of 2</span>}
@@ -396,28 +415,33 @@ export function DiscoverScreen() {
                   {snap.partial && n > 0 && <span> · showing places found so far</span>}
                 </div>
               )}
-              {snap.status === 'ready' && line && (
-                <div className={line.tone === 'warn' ? 'note' : 'note ok'} role="status" data-testid={line.tone === 'warn' ? 'discover-missing' : 'discover-sources'}>
+              {snap.status === 'ready' && line && line.tone === 'warn' && (
+                <div className="dnote warn" role="status" data-testid="discover-missing">
+                  <span className="dtxt">{line.text}</span>
+                  <button type="button" className="add" onClick={() => fetcher.retry()}>
+                    Retry
+                  </button>
+                </div>
+              )}
+              {snap.status === 'ready' && line && line.tone !== 'warn' && (
+                <div className="dnote quiet mute" role="status" data-testid="discover-sources">
                   {line.text}
-                  {line.retry && (
-                    <button type="button" className="add" style={{ marginLeft: 10 }} onClick={() => fetcher.retry()}>
-                      Retry
-                    </button>
-                  )}
                 </div>
               )}
               {snap.status === 'error' && (
-                <div className="note" role="alert" data-testid="discover-error">
-                  {line ? `${line.text} Try again` : 'The public map data service is busy. Try again'}
-                  <button type="button" className="add" style={{ marginLeft: 10 }} onClick={() => fetcher.retry()}>
+                <div className="dnote warn" role="alert" data-testid="discover-error">
+                  <span className="dtxt">{line ? `${line.text} Try again` : 'The public map data service is busy. Try again'}</span>
+                  <button type="button" className="add" onClick={() => fetcher.retry()}>
                     Retry
                   </button>
                 </div>
               )}
               {snap.status === 'ready' && snap.missing.length > 0 && (
-                <div className="note" role="status" data-testid="discover-missing">
-                  Some places could not be loaded ({[...new Set(snap.missing)].map((c) => CATEGORY_LABEL[c]).join(', ')}): the public map data service is busy.
-                  <button type="button" className="add" style={{ marginLeft: 10 }} onClick={() => fetcher.retry()}>
+                <div className="dnote warn" role="status" data-testid="discover-missing">
+                  <span className="dtxt">
+                    Some places could not be loaded ({[...new Set(snap.missing)].map((c) => CATEGORY_LABEL[c]).join(', ')}): the public map data service is busy.
+                  </span>
+                  <button type="button" className="add" onClick={() => fetcher.retry()}>
                     Retry
                   </button>
                 </div>

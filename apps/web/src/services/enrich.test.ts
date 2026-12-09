@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 describe('queue priorities', () => {
-  it('works through the selected scope nearest to the first stay first, in batches of 20, one at a time', async () => {
+  it('works through the selected scope nearest to the first stay first, in batches of 30, one at a time', async () => {
     const places = Array.from({ length: 45 }, (_, i) => place(`p${i}`, 10 + i * 0.001));
     places.push(place('far', 11, { countryCode: 'BB', city: 'Beta' })); // outside the selection
     const host = mkHost({ places, stays: [{ coords: { lat: 10.044, lng: 20 } }] });
@@ -98,9 +98,8 @@ describe('queue priorities', () => {
     e = new Enricher(host, prov, geo, FAST);
     e.start();
     await until(() => Object.values(host.get().enrich).filter((x) => x.details === 'done').length === 45);
-    // whole ~1 km cells (at most 2 per batch: a first result must not wait for twenty Overpass queries), never more than 20
-    expect(prov.calls.every((c) => c.length <= 20)).toBe(true);
-    expect(prov.calls.length).toBeGreaterThanOrEqual(3);
+    expect(prov.calls.every((c) => c.length <= 30)).toBe(true);
+    expect(prov.calls.length).toBeGreaterThanOrEqual(2);
     expect(prov.calls.flat()).toHaveLength(45);
     expect(prov.calls[0]![0]!.name).toBe('Test p44'); // nearest to the stay
     expect(prov.peak).toBe(1);
@@ -269,7 +268,7 @@ describe('pause, back-off, hidden tab', () => {
     await until(() => e!.getStatus().tracks.details === 'stopped');
     expect(prov.calls).toHaveLength(3);
     const line = statusLine(progressOf(host.get()), e.getStatus());
-    expect(line?.text).toMatch(/^Types found for 0 of 1 places; opening hours for 0\. The map data service was unavailable/);
+    expect(line?.text).toMatch(/^Photos and types for 0 of 1 places · opening hours for 0\. The public data services did not answer/);
     prov.failTimes = 0;
     e.retryNow();
     await until(() => host.get().enrich.a?.details === 'done');
@@ -304,26 +303,51 @@ describe('pause, back-off, hidden tab', () => {
   });
 });
 
-describe('Overpass down: Nominatim fallback', () => {
-  it('fills scoped places one by one while batches fail, capped per session', async () => {
-    const places = Array.from({ length: 6 }, (_, i) => place(`p${i}`, 10 + i * 0.05));
-    const host = mkHost({ places });
-    const prov = new FakeProvider();
-    prov.failTimes = 1000;
-    const asked: string[] = [];
-    const rev = async (r: PlaceRef) => {
-      asked.push(r.name!);
-      return det({ matchConfidence: 0.8, category: 'cafe' });
+describe('streamed details', () => {
+  it('applies each answer as it arrives (batched), provisional data keeps the place pending until the final one', async () => {
+    const host = mkHost({ places: [place('a', 10), place('b', 10.001)] });
+    const seen: Array<Record<string, string | undefined>> = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const prov = {
+      detailsBatch: async (refs: readonly PlaceRef[], o: { onPlace?: (u: { index: number; place: PlaceDetails | null; final: boolean }) => void }) => {
+        o.onPlace?.({ index: 0, place: det({ category: 'viewpoint', photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/A.jpg?width=640'], photoCredits: ['https://commons.wikimedia.org/wiki/File:A.jpg'] }), final: false });
+        await gate;
+        return refs.map(() => det({ category: 'viewpoint' }));
+      },
     };
-    e = new Enricher(host, { detailsBatch: prov.detailsBatch, reverseDetails: rev }, geo, { ...FAST, fallbackAfterMs: 5, fallbackCap: 4, maxRetries: 2 });
+    e = new Enricher(host, prov, geo, { ...FAST, flushMs: 5 });
     e.start();
-    await until(() => e!.getStatus().tracks.details === 'stopped');
-    await until(() => asked.length === 4);
-    expect(asked).toHaveLength(4); // cap
-    expect(Object.values(host.get().enrich).filter((x) => x.details === 'done')).toHaveLength(4);
-    expect(host.get().places.filter((p) => p.category === 'cafe')).toHaveLength(4);
-    const line = statusLine(progressOf(host.get()), e.getStatus());
-    expect(line?.text).toMatch(/^Types found for 4 of 6 places; opening hours for 4\./);
+    await until(() => host.get().places.find((p) => p.id === 'a')?.photos?.length === 1);
+    seen.push({ a: host.get().enrich.a?.details, b: host.get().enrich.b?.details });
+    expect(seen[0]).toEqual({ a: 'pending', b: 'pending' }); // data is in, the status is not final yet
+    expect(host.get().places.find((p) => p.id === 'a')).toMatchObject({ category: 'viewpoint', photoCredits: ['https://commons.wikimedia.org/wiki/File:A.jpg'] });
+    release();
+    await until(() => host.get().enrich.b?.details === 'done' && host.get().enrich.a?.details === 'done');
+  });
+
+  it('a provider with nothing usable for a place (null) ends as none, not as a retry', async () => {
+    const host = mkHost({ places: [place('a', 10)] });
+    const prov = new FakeProvider();
+    prov.byName['Test a'] = null;
+    e = new Enricher(host, prov, geo, FAST);
+    e.start();
+    await until(() => host.get().enrich.a?.details === 'none');
+    expect(e.getStatus().failing).toBe(false);
+  });
+
+  it('never overwrites a manual category from a streamed answer', async () => {
+    const host = mkHost({ places: [place('m', 10, { category: 'viewpoint', categorySource: 'manual' })] });
+    const prov = {
+      detailsBatch: async (refs: readonly PlaceRef[], o: { onPlace?: (u: { index: number; place: PlaceDetails | null; final: boolean }) => void }) => {
+        o.onPlace?.({ index: 0, place: det({ category: 'food' }), final: true });
+        return refs.map(() => det({ category: 'food' }));
+      },
+    };
+    e = new Enricher(host, prov, geo, { ...FAST, flushMs: 1 });
+    e.start();
+    await until(() => host.get().enrich.m?.details === 'done');
+    expect(host.get().places[0]).toMatchObject({ category: 'viewpoint', categorySource: 'manual' });
   });
 });
 
@@ -334,9 +358,10 @@ describe('status line', () => {
   it('shows truthful counts while working and when finished', () => {
     const p = { scope: 40, scopeDone: 12, matched: 9, withHours: 4, nameFound: 0, nameTotal: 0, cityTodo: 0, cityDone: 0 };
     expect(statusLine(p, rt({ details: 'working' }))).toMatchObject({ text: 'Looking up place details…', done: 12, total: 40, working: true });
-    const fin = statusLine({ ...p, scopeDone: 40, matched: 23, withHours: 11 }, rt());
-    expect(fin?.text).toBe('Types and hours from OpenStreetMap for 23 of 40 places · opening hours known for 11');
-    expect(statusLine({ ...p, scopeDone: 40, matched: 0, withHours: 0 }, rt())?.text).toMatch(/No confident/);
+    const fin = statusLine({ ...p, scopeDone: 40, matched: 23, withHours: 14 }, rt());
+    expect(fin?.text).toBe('Photos and types for 23 of 40 places · opening hours for 14');
+    expect(statusLine({ ...p, scopeDone: 40, matched: 23, withHours: 6 }, rt())?.text).toBe('Photos and types for 23 of 40 places · opening hours for 6 (rarely in open data)');
+    expect(statusLine({ ...p, scopeDone: 40, matched: 0, withHours: 0 }, rt())?.text).toMatch(/No confident match/);
     expect(statusLine({ ...p, scope: 0, scopeDone: 0 }, rt())).toBeNull();
   });
 });

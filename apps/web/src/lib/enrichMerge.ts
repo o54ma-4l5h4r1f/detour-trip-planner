@@ -29,7 +29,11 @@ export interface EnrichBatch {
   /** Status marks only (pending / error), no data. */
   marks?: Array<{ id: string; track: Track; status: TrackStatus }>;
   /** `d: null` = the upstream failed for this place (retry later). */
-  details?: Array<{ id: string; d: PlaceDetails | null }>;
+  /**
+   * `final: false` = a provisional streamed answer: confident data is applied, the status stays as it is. A `null`
+   * answer that is `final` means the provider had nothing usable for the place (nothing to retry): status `none`.
+   */
+  details?: Array<{ id: string; d: PlaceDetails | null; final?: boolean }>;
   city?: Array<{ id: string; geo: ReverseGeocode }>;
   resolved?: Array<{ id: string; d: PlaceDetails | null }>;
 }
@@ -72,14 +76,26 @@ export function applyDetails(p: Place, d: PlaceDetails): { place: Place; timingC
   // null = "OSM knows the place but has no opening hours": better than undefined (= never looked up)
   if (d.hours !== undefined) next.hours = d.hours;
   if (Number.isFinite(d.visitMinutes) && d.visitMinutes > 0) next.visitMinutes = Math.round(d.visitMinutes);
-  const photos = (d.photos ?? []).map(safePhoto).filter((x): x is string => !!x);
-  if (photos.length > 0) next.photos = photos;
+  const photos: string[] = [];
+  const credits: string[] = [];
+  (d.photos ?? []).forEach((u, i) => {
+    const ok = safePhoto(u);
+    if (!ok) return;
+    photos.push(ok);
+    credits.push(safeHttpUrl(d.photoCredits?.[i]) ?? '');
+  });
+  if (photos.length > 0) {
+    next.photos = photos;
+    if (credits.some(Boolean)) next.photoCredits = credits;
+    else delete next.photoCredits;
+  }
+  if (typeof d.popularity === 'number' && Number.isFinite(d.popularity)) next.popularity = Math.max(0, Math.min(100, Math.round(d.popularity)));
   const site = safeHttpUrl(d.website);
   if (site) next.website = site;
   if (!p.countryCode && d.countryCode && /^[A-Z]{2}$/.test(d.countryCode)) next.countryCode = d.countryCode;
   const timingChanged =
     next.category !== p.category || !sameJson(next.hours, p.hours) || next.visitMinutes !== p.visitMinutes;
-  const dirty = timingChanged || !sameJson(next.photos, p.photos) || next.website !== p.website || next.countryCode !== p.countryCode;
+  const dirty = timingChanged || !sameJson(next.photos, p.photos) || !sameJson(next.photoCredits, p.photoCredits) || next.website !== p.website || next.popularity !== p.popularity || next.countryCode !== p.countryCode;
   return { place: dirty ? next : p, timingChanged };
 }
 
@@ -170,19 +186,19 @@ export function reduceEnrichment(s: EnrichInput, batch: EnrichBatch): EnrichOutp
   for (const m of batch.marks ?? []) {
     if (cur(m.id) || unresolved.some((u) => u.id === m.id)) enrich = bump(enrich, m.id, m.track, m.status);
   }
-  for (const { id, d } of batch.details ?? []) {
+  for (const { id, d, final } of batch.details ?? []) {
     const p = cur(id);
     if (!p) continue;
     if (!d) {
-      enrich = bump(enrich, id, 'details', 'error');
+      if (final !== false) enrich = bump(enrich, id, 'details', final === true ? 'none' : 'error');
       continue;
     }
     if ((d.matchConfidence ?? 0) >= CONFIDENT) {
       const r = applyDetails(p, d);
       if (r.place !== p) patched.set(id, r.place);
       if (r.timingChanged) timing.add(id);
-      enrich = bump(enrich, id, 'details', 'done');
-    } else enrich = bump(enrich, id, 'details', 'none');
+      if (final !== false) enrich = bump(enrich, id, 'details', 'done');
+    } else if (final !== false) enrich = bump(enrich, id, 'details', 'none');
   }
   for (const { id, d } of batch.resolved ?? []) {
     const u = unresolved.find((x) => x.id === id);

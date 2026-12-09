@@ -12,6 +12,8 @@ import {
   type RefObject,
 } from 'react';
 import { usePlaceDnd, type PlaceDnd } from '../../components/dnd/usePlaceDnd';
+import { interactionStamp } from '../../state/interaction';
+import { setFocusIntent } from '../../state/focusIntent';
 import { useStore } from '../../state/store';
 import { moveAnnouncement, nudgeAnnouncement } from './model';
 
@@ -34,26 +36,21 @@ export const usePlan = (): PlanCtx => {
 
 const nameOf = (id: string): string => useStore.getState().places.find((p) => p.id === id)?.name ?? id;
 
-/** Put focus back on a control after the list re-rendered (moved DOM nodes lose focus). */
+/**
+ * Put focus back on a control after the list re-rendered (moved DOM nodes lose focus). Only when focus really was
+ * lost: a person who has already moved on (Tab, a click, another control focused in the meantime) is left alone.
+ */
 export function refocus(...selectors: string[]): void {
+  const stamp = interactionStamp();
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
+      if (interactionStamp() !== stamp) return; // a key or click since: the person has moved on (frames can be late on a busy page)
+      const a = document.activeElement;
+      if (a && a !== document.body && a.isConnected) return;
       for (const sel of selectors) {
         const el = document.querySelector<HTMLElement>(sel);
         if (el) return el.focus();
       }
-    }),
-  );
-}
-
-/** Where focus goes when the control that had it was unmounted: any focusable row/tab of the plan panel. */
-function rescueFocus(index: number): void {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const a = document.activeElement;
-      if (a && a !== document.body && a.isConnected) return;
-      const rows = [...document.querySelectorAll<HTMLElement>('#panel [data-rove]')];
-      (rows[Math.min(index, rows.length - 1)] ?? document.querySelector<HTMLElement>('#panel .tabs [aria-current]'))?.focus();
     }),
   );
 }
@@ -69,11 +66,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   const move = useCallback(
     (id: string, day: number, beforeId?: string) => {
       const st = useStore.getState();
-      const rowIdx = [...document.querySelectorAll('#panel [data-rove]')].findIndex((r) => r.contains(document.activeElement));
+      // the moved row re-mounts (often in another day): its "Move to…" control, else a neighbour, else the active tab
+      setFocusIntent('#panel', id, ['move'], '.tabs [aria-current]');
       st.movePlaceTo(id, day, beforeId);
-      // the moved row re-mounts (often in another day): its "Move to…" control, else a neighbour
-      refocus(`[data-pid="${CSS.escape(id)}"] [data-ctl="move"]`);
-      rescueFocus(Math.max(0, rowIdx));
       const after = useStore.getState();
       const list = day < 0 ? after.leftover : (after.assignments[day]?.placeIds ?? []);
       announce(moveAnnouncement(nameOf(id), day, list.indexOf(id) + 1, list.length));
@@ -87,13 +82,12 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       const day = before.assignments.findIndex((a) => a.placeIds.includes(id));
       if (day < 0) return;
       const was = before.assignments[day]!.placeIds.indexOf(id);
+      const [a, b] = dir === 1 ? ['down', 'up'] : ['up', 'down'];
+      setFocusIntent('#panel', id, [a!, b!, 'move'], '.tabs [aria-current]');
       before.nudgePlace(id, dir);
       const list = useStore.getState().assignments[day]!.placeIds;
       const now = list.indexOf(id);
       announce(nudgeAnnouncement(nameOf(id), now + 1, list.length, now !== was));
-      const pid = `[data-pid="${CSS.escape(id)}"]`;
-      const [a, b] = dir === 1 ? ['down', 'up'] : ['up', 'down'];
-      refocus(`${pid} [data-ctl="${a}"]:not(:disabled)`, `${pid} [data-ctl="${b}"]:not(:disabled)`, `${pid} [data-ctl="move"]`);
     },
     [announce],
   );

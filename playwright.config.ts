@@ -22,8 +22,10 @@ export default defineConfig({
       ? `npm run build -w @detour/web -- --base=${BASE} && npm run preview -w @detour/web -- --base=${BASE} --port ${port} --strictPort --host 127.0.0.1`
       : 'npm run dev -w @detour/web -- --host 127.0.0.1 --strictPort',
     url: `http://127.0.0.1:${port}${preview ? BASE : '/'}`,
+    // mocked specs: a Discover query asks Nominatim 8 times, not 20 (about 9 s instead of 22 s); real-network runs keep the full budget
+    env: preview || process.env.E2E_REAL ? {} : { VITE_NOMINATIM_MAX_REQUESTS: '8' },
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
   },
-  testMatch: preview ? /(basepath|xss|privacy)\.spec\.ts/ : /(xss|privacy|explore|setup|plan|board|discover|enrich|share|robust|design)\.spec\.ts/,
+  testMatch: preview ? /(basepath|xss|privacy)\.spec\.ts/ : /(xss|privacy|explore|setup|plan|board|boardphoto|discover|enrich|share|robust|design)\.spec\.ts/,
 });

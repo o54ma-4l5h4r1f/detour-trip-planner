@@ -139,11 +139,13 @@ test.describe('privacy: what is sent', () => {
     // Istanbul coordinates are what was asked about
     expect(all).toMatch(/41\.0[01]/);
 
-    // name-only places: not searched until the user asks, then only the one asked for
-    expect(seen.lookups.some((l) => /nominatim\.openstreetmap\.org\/search/.test(l))).toBe(false);
+    // name-only places: not searched until the user asks, then only the one asked for. (A mapped place of the selected
+    // scope that Wikipedia / Wikidata did not recognise may be name-searched in a small box around it: that is part of its lookup.)
+    const isSearch = (l: string): boolean => /nominatim\.openstreetmap\.org\/search/.test(l);
+    expect(seen.lookups.filter(isSearch).join('\n')).not.toContain(ONSCOPE_NAME_ONLY);
     await page.getByRole('button', { name: 'Show', exact: true }).click();
     await page.locator('.orphans li', { hasText: ONSCOPE_NAME_ONLY }).getByRole('button', { name: 'Find on map' }).click();
-    await expect.poll(() => seen.lookups.filter((l) => /nominatim\.openstreetmap\.org\/search/.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect.poll(() => seen.lookups.filter((l) => isSearch(l) && l.includes(ONSCOPE_NAME_ONLY)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     const searches = seen.lookups.filter((l) => /nominatim\.openstreetmap\.org\/search/.test(l)).join('\n');
     expect(searches).toContain(ONSCOPE_NAME_ONLY);
     expect(searches).not.toContain(OFFSCOPE_NAME_ONLY);

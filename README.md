@@ -14,9 +14,9 @@ Live: https://o54ma-4l5h4r1f.github.io/detour-trip-planner/
 
 | Host | Used for | What it receives |
 | --- | --- | --- |
-| `nominatim.openstreetmap.org` (OpenStreetMap) | City names, matching a place to OpenStreetMap, finding saved-by-name places, Discover | Coordinates of selected places; the **name** of a saved-by-name place you asked to find |
-| `overpass-api.de`, `overpass.private.coffee`, `overpass.kumi.systems` (Overpass mirrors) | Place types and opening hours; Discover | Coordinates (a small search radius around selected places or your stay). Names are not sent: matching happens in your browser |
-| `*.wikipedia.org`, `www.wikidata.org`, `query.wikidata.org`, `commons.wikimedia.org`, `upload.wikimedia.org` | Photos, articles, nearby landmarks (Discover) | Wikipedia/Wikidata/Commons identifiers of matched places; for Discover the coordinates of your stay. Photos are loaded from Wikimedia as images |
+| `nominatim.openstreetmap.org` (OpenStreetMap) | City names, matching a place to OpenStreetMap, finding saved-by-name places, Discover | Coordinates of selected places; the **name** of a selected place that Wikipedia and Wikidata did not recognise (a name search in a ~300 m box around it), and of a saved-by-name place you asked to find |
+| `overpass-api.de`, `overpass.private.coffee`, `overpass.kumi.systems` (Overpass mirrors) | Optional extra for opening hours and Discover (never required, silently skipped when the mirrors are down) | Coordinates (a small search radius around selected places or your stay). Names are not sent: matching happens in your browser |
+| `*.wikipedia.org`, `www.wikidata.org`, `query.wikidata.org`, `commons.wikimedia.org`, `upload.wikimedia.org` | Photos, articles, nearby landmarks (Discover) | Coordinates of selected places (small-radius lookups) and Wikipedia/Wikidata/Commons identifiers of matched places; for Discover the coordinates of your stay. Photos are loaded from Wikimedia as images |
 | `routing.openstreetmap.de`, `valhalla1.openstreetmap.de` (FOSSGIS) | Walking and driving times | Coordinates of your stays and of the places in your plan |
 | `api.open-meteo.com`, `archive-api.open-meteo.com` | Weather per day | Your stays' coordinates (rounded to 2 decimals) and the trip dates |
 | `api.frankfurter.dev` | Exchange rates for the taxi estimate | The currency code only |

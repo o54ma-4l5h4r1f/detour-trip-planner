@@ -7,7 +7,7 @@ import { setEngine } from '../../state/engine';
 import { useStore } from '../../state/store';
 import { selectDayViews, selectLookup } from '../../state/tripSelectors';
 import { resetTripRuntime } from '../../state/tripSlice';
-import { buildBoard } from './model';
+import { bestPhotoPlace, buildBoard } from './model';
 
 const stats = { total: 0, withCoords: 0, recoveredFromUrl: 0, unresolved: 0, duplicatesRemoved: 0, missingCountry: 0, skipped: 0 };
 const S = () => useStore.getState();
@@ -117,5 +117,34 @@ describe('board view-model', () => {
     const b = buildBoard({ views: selectDayViews(s), plan: s.plan!, lookup: selectLookup(s)!, currency: 'USD', weather: [w, null] });
     expect(b.columns[0]!.weather).toEqual({ colour: '#e3a81a', text: '21°' });
     expect(b.columns[1]!.weather).toBeNull();
+  });
+});
+
+const ph = (id: string, over: Partial<Place> = {}): Place =>
+  ({ id, name: id, coords: { lat: 1, lng: 1 }, coordsSource: 'export', mapsUrl: '', category: 'other', categorySource: 'guess', mustSee: false, source: 'import', ...over }) as Place;
+
+describe('best photo of a day', () => {
+  it('prefers the most popular stop with a photo, else the first with one, else none', () => {
+    const a = ph('a', { photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/A.jpg'], popularity: 20 });
+    const b = ph('b', { photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/B.jpg'], popularity: 70 });
+    const c = ph('c', { popularity: 99 }); // no photo: never the cover
+    expect(bestPhotoPlace([a, c, b])?.id).toBe('b');
+    const d = ph('d', { photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/D.jpg'] });
+    const e = ph('e', { photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/E.jpg'] });
+    expect(bestPhotoPlace([c, d, e])?.id).toBe('d'); // nobody has a popularity: the first with a photo
+    expect(bestPhotoPlace([d, a])?.id).toBe('a'); // any popularity beats none
+    expect(bestPhotoPlace([c])).toBeNull();
+    expect(bestPhotoPlace([])).toBeNull();
+  });
+
+  it('cards say whether a photo is known; a day column names its cover only when one of its stops has a photo', () => {
+    open(8, (_p, i) => (i === 2 ? { photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/X.jpg'], popularity: 50 } : {}));
+    const b = board();
+    const cards = b.columns.flatMap((c) => c.rows.flatMap((r) => (r.kind === 'card' ? [r.card] : [])));
+    expect(cards.filter((c) => c.hasPhoto)).toHaveLength(1);
+    const withCover = b.columns.filter((c) => c.cover);
+    expect(withCover).toHaveLength(1);
+    expect(withCover[0]!.cover!.name).toBe('Stop 2');
+    expect(b.columns.filter((c) => !c.cover).length).toBe(b.columns.length - 1);
   });
 });

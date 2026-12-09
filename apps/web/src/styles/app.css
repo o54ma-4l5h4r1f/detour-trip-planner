@@ -157,3 +157,52 @@ input[type=text]:focus-visible,input[type=date]:focus-visible,input[type=time]:f
 .field.aligned>div{display:grid;grid-template-rows:subgrid;grid-row:span 3}
 .field.aligned .lbl{align-self:end}
 .imp ol+p{margin-top:22px}
+
+/* Discover: amber note only for real gaps (Retry on its own row, left-aligned with the text); quiet one-line captions otherwise */
+.dnote{font-size:12.5px;line-height:1.45;margin:8px 0 10px;overflow-anchor:none}
+.dnote.warn{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.dnote.warn .dtxt{display:block;margin:0}
+.dnote.quiet{font-size:12px;color:var(--mute);padding:0 2px}
+#dres .rc{overflow-anchor:auto}
+#dres .lbl .link{margin-left:4px;text-transform:none;letter-spacing:0}
+
+/* ───── planning board: photo cards ─────
+   One DOM tree for both layouts. Compact (no photo yet / lookups off): the prototype's hatched strip with the type icon.
+   `.pic` (a photo has loaded): the photo fills the card, a bottom scrim carries the white text and the controls. */
+.bcs{display:contents}
+.bc{transition:border-color .15s}
+.bc.pic{display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;aspect-ratio:16/10;min-height:150px;padding:0;overflow:hidden;background:#161a24;color:#fff}
+.bc.pic:hover,.bc.pic:focus-within{border-color:var(--dc,var(--ink))}
+.bc.pic .bci{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .5s ease;animation:bcin .3s ease both}
+.bc.pic:hover .bci,.bc.pic:focus-within .bci{transform:scale(1.045)}
+.bc.pic .ict.ph{position:absolute;top:8px;left:8px;width:28px;height:28px;border-radius:8px;z-index:2;background:rgba(14,16,24,.7);border:0;color:#fff;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.bc.pic .bcs{position:relative;z-index:1;display:flex;flex-direction:column;gap:6px;padding:40px 10px 9px;background:linear-gradient(to bottom,rgba(10,12,18,0) 0,rgba(10,12,18,.74) 36px,rgba(10,12,18,.88) 100%)}
+.bc.pic .pn{color:#fff;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.28;font-size:14px;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+.bc.pic .ps{color:#eceff5;margin-top:2px}
+.bc.pic .tag.w{background:#f3c970;color:#2a1c00;margin-top:5px;display:inline-block}
+.bc.pic .bq{opacity:1;grid-column:auto;gap:5px}
+.bc.pic .bq button,.bc.pic .bq select{background:rgba(18,20,28,.62);color:#fff;border:1px solid rgba(255,255,255,.22);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.bc.pic .bq button:hover{background:rgba(18,20,28,.85)}
+.bc.pic .bq select option{color:#1d2330;background:#fff}
+.bc.pic .bq button:disabled{opacity:.45}
+.bc.pic .bq button:focus-visible,.bc.pic .bq select:focus-visible,.bc.pic .pn:focus-visible,.bc.pic .ict:focus-within,.bcc:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.bcc{position:absolute;top:8px;right:8px;z-index:2;width:24px;height:24px;display:grid;place-items:center;border-radius:99px;background:rgba(14,16,24,.7);color:#fff;font:600 14px/1 'Schibsted Grotesk',sans-serif;text-decoration:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.bcc:hover{background:rgba(14,16,24,.9)}
+@keyframes bcin{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.bc.pic .bci{transition:none;animation:none}.bc.pic:hover .bci,.bc.pic:focus-within .bci{transform:none}}
+/* compact cards sit well next to photo cards: same rhythm, a touch more air */
+.bc:not(.pic){padding:10px;min-height:66px}
+.colb>.bc+.bc,.colb>.bleg+.bc{margin-top:0}
+
+/* day header: the day's cover photo, blurred, tinted with the day colour, and veiled so the text keeps its contrast */
+.colh{position:relative;overflow:hidden;isolation:isolate}
+.colh>*:not(.hbd){position:relative;z-index:1}
+.hbd{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+.hbd[data-ready=no]{display:none}
+.hbd img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(14px);transform:scale(1.3);animation:bcin .4s ease both}
+.hbd::before{content:'';position:absolute;inset:0;background:color-mix(in srgb,var(--dc) 60%,transparent)}
+.hbd::after{content:'';position:absolute;inset:0;background:color-mix(in srgb,var(--solid) 58%,transparent)}
+.colh:has(.hbd[data-ready=yes]) .mute,.colh:has(.hbd[data-ready=yes]) .ps,.colh:has(.hbd[data-ready=yes]) .cst{color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.hbd img{animation:none}}
+body[data-theme=dark] .hbd img{filter:blur(14px) brightness(.6)}
+body[data-theme=dark] .hbd::after{background:color-mix(in srgb,var(--solid) 66%,transparent)}

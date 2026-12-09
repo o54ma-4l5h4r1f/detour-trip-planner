@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, CATEGORY_LABEL, type Category } from '@detour/shared';
-import { PlaceThumb } from '../../components/PlaceThumb';
+import { CategoryIcon } from '../../components/CategoryIcon';
 import { usePlaceDnd, type DropTarget, type PlaceDnd } from '../../components/dnd/usePlaceDnd';
 import { getEngine } from '../../state/engine';
 import { useStore } from '../../state/store';
@@ -8,15 +8,14 @@ import { planDayOf, selectDayViews, selectLookup } from '../../state/tripSelecto
 import type { DayWeather } from '../../engine/weather';
 import { inkOn } from '../../lib/constants';
 import { refocus } from '../plan/PlanContext';
+import { applyFocusIntent, setFocusIntent } from '../../state/focusIntent';
+import type { Place } from '@detour/shared';
+import { useLoadedPhoto } from './cardPhoto';
 import { buildBoard, type BoardCard, type BoardColumn } from './model';
 
-type Ctl = 'up' | 'down' | 'move';
-
-/** What the keyboard user was on, so focus can follow the card after it re-mounts elsewhere. */
-interface Pending {
-  id: string;
-  ctl: Ctl;
-}
+/** Intrinsic size hint of card images (aspect 16:10) so the layout never shifts. */
+const CARD_IMG_W = 560;
+const CARD_IMG_H = 350;
 
 interface CardProps {
   card: BoardCard;
@@ -32,18 +31,29 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
   const focus = useStore((s) => s.focus);
   const setCategory = useStore((s) => s.setCategory);
   const { id, name } = card;
+  const ref = useRef<HTMLDivElement>(null);
+  // one DOM tree for both layouts: the photo only adds an <img> and a class, so focus and drag survive its arrival
+  const photo = useLoadedPhoto(card.hasPhoto ? card.place : null, ref);
   const fly = (kb = false): void => focus(id, kb);
-  const drop = dnd.dropProps({ day, beforeId: id }, 'bc');
+  // after this card's own re-render (photo arrived, layout swapped) the intended control must still hold focus
+  useLayoutEffect(() => {
+    applyFocusIntent();
+  });
+  const drop = dnd.dropProps({ day, beforeId: id }, photo ? 'bc pic' : 'bc');
   return (
     <div
+      ref={ref}
       {...dnd.dragProps(id)}
       {...drop}
       data-hp={id}
       data-testid="board-card"
+      data-photo={photo ? 'yes' : 'no'}
+      {...(photo ? { title: photo.credit ? 'Photo from Wikimedia Commons (see Photo credit)' : 'Photo from Wikimedia Commons' } : {})}
       onMouseEnter={() => setHot(id)}
       onMouseLeave={() => setHot(null)}
     >
-      <PlaceThumb place={card.place} title="Photo · click to change type">
+      <span className="ict ph" title="Click to change type" data-ph="chip">
+        <CategoryIcon category={card.category} size={photo ? 14 : 16} />
         <select aria-label={`Type for ${name}`} value={card.category} onChange={(e) => setCategory(id, e.target.value as Category)}>
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
@@ -51,59 +61,78 @@ function Card({ card, day, days, dnd, onNudge, onMove }: CardProps) {
             </option>
           ))}
         </select>
-      </PlaceThumb>
-      <div style={{ minWidth: 0 }}>
-        <div
-          className="pn"
-          dir="auto"
-          role="button"
-          tabIndex={0}
-          onClick={() => fly()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              fly(true);
-            }
-          }}
-        >
-          {card.mustSee ? '★ ' : ''}
-          {name}
-        </div>
-        <div className="ps" dir="auto">
-          {card.arrive ? (
-            <>
-              <span className="mono">{card.arrive}</span> · {card.dwell} · {card.typeLabel}
-            </>
-          ) : (
-            card.meta
-          )}
-        </div>
-        {card.warnings.map((w) => (
-          <span key={w} className="tag w">
-            {w}
-          </span>
-        ))}
-      </div>
-      <div className="bq">
-        {day >= 0 && (
-          <>
-            <button type="button" data-ctl="up" title="Earlier" aria-label={`Move ${name} earlier`} disabled={!card.canUp} onClick={() => onNudge(id, -1)}>
-              ↑
-            </button>
-            <button type="button" data-ctl="down" title="Later" aria-label={`Move ${name} later`} disabled={!card.canDown} onClick={() => onNudge(id, 1)}>
-              ↓
-            </button>
-          </>
-        )}
-        <select data-ctl="move" title="Move to…" aria-label={`Move ${name} to`} value={day} onChange={(e) => onMove(id, Number(e.target.value))}>
-          {Array.from({ length: days }, (_, i) => (
-            <option key={i} value={i}>
-              Day {i + 1}
-            </option>
+      </span>
+      {photo ? <img className="bci" src={photo.url} alt="" width={CARD_IMG_W} height={CARD_IMG_H} loading="lazy" decoding="async" draggable={false} /> : null}
+      <div className="bcs">
+        <div style={{ minWidth: 0 }}>
+          <div
+            className="pn"
+            dir="auto"
+            role="button"
+            tabIndex={0}
+            onClick={() => fly()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fly(true);
+              }
+            }}
+          >
+            {card.mustSee ? '★ ' : ''}
+            {name}
+          </div>
+          <div className="ps" dir="auto">
+            {card.arrive ? (
+              <>
+                <span className="mono">{card.arrive}</span> · {card.dwell} · {card.typeLabel}
+              </>
+            ) : (
+              card.meta
+            )}
+          </div>
+          {card.warnings.map((w) => (
+            <span key={w} className="tag w">
+              {w}
+            </span>
           ))}
-          <option value={-1}>Later</option>
-        </select>
+        </div>
+        <div className="bq">
+          {day >= 0 && (
+            <>
+              <button type="button" data-ctl="up" title="Earlier" aria-label={`Move ${name} earlier`} disabled={!card.canUp} onClick={() => onNudge(id, -1)}>
+                ↑
+              </button>
+              <button type="button" data-ctl="down" title="Later" aria-label={`Move ${name} later`} disabled={!card.canDown} onClick={() => onNudge(id, 1)}>
+                ↓
+              </button>
+            </>
+          )}
+          <select data-ctl="move" title="Move to…" aria-label={`Move ${name} to`} value={day} onChange={(e) => onMove(id, Number(e.target.value))}>
+            {Array.from({ length: days }, (_, i) => (
+              <option key={i} value={i}>
+                Day {i + 1}
+              </option>
+            ))}
+            <option value={-1}>Later</option>
+          </select>
+        </div>
       </div>
+      {photo?.credit ? (
+        <a className="bcc" href={photo.credit} target="_blank" rel="noopener noreferrer" aria-label="Photo credit" title="Photo credit (Wikimedia Commons)" draggable={false}>
+          ⓘ
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+/** Backdrop of a day header: the day's cover photo, blurred and tinted with the day colour (the text stays on a veil). */
+function Backdrop({ place }: { place: Place }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const photo = useLoadedPhoto(place, ref);
+  return (
+    <div className="hbd" ref={ref} data-testid="day-backdrop" data-ready={photo ? 'yes' : 'no'} aria-hidden="true">
+      {photo ? <img src={photo.url} alt="" width={CARD_IMG_W} height={CARD_IMG_H} loading="lazy" decoding="async" draggable={false} /> : null}
     </div>
   );
 }
@@ -113,11 +142,12 @@ function Column({ col, days, dnd, onNudge, onMove, onTidy, onLock }: Omit<CardPr
   return (
     <div className="col" style={{ ['--dc' as string]: col.colour }} data-testid="board-col" data-day={d}>
       <div className="colh">
+        {col.cover && <Backdrop place={col.cover} />}
         <span className="dn" style={{ background: 'var(--dc)', color: inkOn(col.colour), width: 32, height: 32, fontSize: 19, borderRadius: 10 }}>
           {d + 1}
         </span>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="dt">
+          <div className="dt" tabIndex={-1} data-focus-heading>
             {col.dateLabel}
             {col.weather && (
               <>
@@ -197,7 +227,6 @@ export default function BoardView() {
   }, [setPlanView]);
   const [wx, setWx] = useState<ReadonlyArray<DayWeather | null>>([]);
   const [said, setSaid] = useState('');
-  const pending = useRef<Pending | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
   // weather per day (cached by the engine; nothing is shown when it is unavailable)
@@ -227,7 +256,7 @@ export default function BoardView() {
 
   const doNudge = useCallback(
     (id: string, dir: 1 | -1) => {
-      pending.current = { id, ctl: dir < 0 ? 'up' : 'down' };
+      setFocusIntent('#board', id, dir < 0 ? ['up', 'down', 'move'] : ['down', 'up', 'move']);
       nudgePlace(id, dir);
       setSaid(where(id));
     },
@@ -235,7 +264,7 @@ export default function BoardView() {
   );
   const doMove = useCallback(
     (id: string, day: number) => {
-      pending.current = { id, ctl: 'move' };
+      setFocusIntent('#board', id, ['move']);
       movePlaceTo(id, day);
       setSaid(where(id));
     },
@@ -248,23 +277,10 @@ export default function BoardView() {
     },
   });
 
-  // the moved card re-mounts (often in another column): give its control the focus back
+  // the moved card re-mounts (often in another column): after every commit the recorded intent gives its control the focus
   useLayoutEffect(() => {
-    const p = pending.current;
-    if (!p) return;
-    pending.current = null;
-    const card = [...(root.current?.querySelectorAll<HTMLElement>('[data-pid]') ?? [])].find((e) => e.dataset.pid === p.id);
-    if (!card) return;
-    const pick = (c: Ctl): HTMLElement | null => card.querySelector<HTMLElement>(`[data-ctl="${c}"]`);
-    const order: Ctl[] = p.ctl === 'up' ? ['up', 'down', 'move'] : p.ctl === 'down' ? ['down', 'up', 'move'] : ['move'];
-    for (const c of order) {
-      const el = pick(c);
-      if (el && !(el as HTMLButtonElement).disabled) {
-        el.focus();
-        return;
-      }
-    }
-  }, [plan]);
+    applyFocusIntent();
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -318,7 +334,7 @@ export default function BoardView() {
                 {board.later.length}
               </span>
               <div>
-                <div className="dt">Later / didn’t fit</div>
+                <div className="dt" tabIndex={-1} data-focus-heading>Later / didn’t fit</div>
                 <div className="ps">Park places here</div>
               </div>
             </div>

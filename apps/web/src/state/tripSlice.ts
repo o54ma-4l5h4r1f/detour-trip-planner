@@ -4,6 +4,8 @@ import { getEngine, knownRates } from './engine';
 import { selectScope, type SelectionState } from './selectors';
 import type { State } from './store';
 import { fitWindow } from '../lib/format';
+import { BUSY_WINDOW_MS, userBusy } from './interaction';
+import { setFocusIntent } from './focusIntent';
 
 export type PlanView = 'all' | 'board' | number;
 
@@ -181,6 +183,7 @@ let refineAt = 0;
 export function resetTripRuntime(): void {
   abortRefine?.();
   abortRefine = null;
+  clearTimeout(deferTimer);
   refineKey = '';
   ratesAsked = new Set();
 }
@@ -244,11 +247,22 @@ function startRefine(set: SetFn, get: GetFn, force = false): void {
  * small shifts add up), at most one re-plan per data batch; when no unlocked day is late the order is kept and only
  * re-timed (no reshuffling for its own sake). Locked days are kept verbatim.
  */
+let deferTimer: ReturnType<typeof setTimeout> | undefined;
 function onBetterTravel(set: SetFn, get: GetFn): void {
   const before = get();
   const timed = getEngine().reschedule(tripStateOf(before), before.assignments, before.leftover);
   const late = timed.days.some((d) => d.lateMin > 0 && !d.locked);
   if (!late) return reschedule(set, get);
+  // never reorder under the user's hands: re-time only now, re-plan once it is quiet (and still unedited)
+  if (userBusy()) {
+    reschedule(set, get);
+    clearTimeout(deferTimer);
+    deferTimer = setTimeout(() => {
+      const c = get();
+      if (c.stays.length > 0 && !c.manualEdits) onBetterTravel(set, get);
+    }, BUSY_WINDOW_MS + 100);
+    return;
+  }
   const focus = rememberFocus();
   const order = JSON.stringify(before.assignments.map((a) => a.placeIds)) + JSON.stringify(before.leftover);
   runReplan(set, get, {});
@@ -260,22 +274,17 @@ function onBetterTravel(set: SetFn, get: GetFn): void {
 }
 
 /** The plan control that has focus (a place's control), so it can be given back after a re-plan reordered the rows. */
-function rememberFocus(): { pid: string; ctl: string | null } | null {
+type FocusMemo = { pid: string; ctl: string | null; region: '#board' | '#panel' };
+function rememberFocus(): FocusMemo | null {
   if (typeof document === 'undefined') return null;
   const el = document.activeElement as HTMLElement | null;
   const row = el?.closest?.<HTMLElement>('[data-pid]');
-  return row?.dataset.pid ? { pid: row.dataset.pid, ctl: el?.dataset.ctl ?? null } : null;
+  const region = el?.closest?.('#board') ? '#board' : el?.closest?.('#panel') ? '#panel' : null;
+  return row?.dataset.pid && region ? { pid: row.dataset.pid, ctl: el?.dataset.ctl ?? null, region } : null;
 }
-function restoreFocus(f: { pid: string; ctl: string | null } | null): void {
-  if (!f || typeof requestAnimationFrame === 'undefined') return;
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const a = document.activeElement;
-      if (a && a !== document.body && a.isConnected) return;
-      const row = `[data-pid="${CSS.escape(f.pid)}"]`;
-      (document.querySelector<HTMLElement>(f.ctl ? `${row} [data-ctl="${f.ctl}"]` : row) ?? document.querySelector<HTMLElement>(`${row} [data-ctl]`))?.focus();
-    }),
-  );
+/** Keep the control that had focus: the plan re-ordered its rows, so the focus intent follows the place (state/focusIntent). */
+function restoreFocus(f: FocusMemo | null): void {
+  if (f) setFocusIntent(f.region, f.pid, f.ctl ? [f.ctl, 'move'] : [], '[data-focus-heading]');
 }
 
 // ───────── planning ─────────

@@ -8,6 +8,7 @@ import { fakeRouting, place } from '../engine/testkit';
 import * as engineMod from './engine';
 import { useStore } from './store';
 import { resetTripRuntime } from './tripSlice';
+import { noteInteraction, resetInteraction } from './interaction';
 
 const stats = { total: 0, withCoords: 0, recoveredFromUrl: 0, unresolved: 0, duplicatesRemoved: 0, missingCountry: 0, skipped: 0 };
 const S = () => useStore.getState();
@@ -98,6 +99,26 @@ describe('real road times re-plan unedited days (never leave an automatic day la
       if (S().travelNote > note) expect(S().announce).toBe('Plan updated with real road times');
     });
   }
+
+  it('while the user is acting on a plan control, real road times only re-time: the order is kept, the re-plan waits until it is quiet', async () => {
+    const order = (): string => JSON.stringify(S().assignments.map((a) => a.placeIds));
+    openOn('plan');
+    const before = order();
+    // a plan control has focus and was just used
+    vi.stubGlobal('document', { activeElement: { closest: (sel: string) => (sel.includes('#panel') ? {} : null) }, body: {}, addEventListener: () => undefined });
+    noteInteraction();
+    sr.release();
+    await flush(250);
+    expect(S().travelReal).toBe(true);
+    expect(order()).toBe(before); // nothing reordered under the user's hands
+    expect(S().announce).not.toBe('Plan updated with real road times');
+    // quiet again: the deferred re-plan runs once and leaves no automatic day late
+    resetInteraction();
+    await flush(2400);
+    expect(lateDays()).toEqual([]);
+    expect(order()).not.toBe(before);
+    expect(S().announce).toBe('Plan updated with real road times');
+  });
 
   it('many small shifts (+59 s on every leg, none above a minute) still leave no late unlocked day', async () => {
     SLOW = 1;

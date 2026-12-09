@@ -108,7 +108,7 @@ export function sheetFromSaved(p: Place & { coords: LatLng }, cand?: PlaceDetail
       name: p.name,
       coords: p.coords,
       photos: p.photos?.length ? p.photos : cand?.photos,
-      photoCredits: cand?.photoCredits,
+      photoCredits: p.photos?.length ? p.photoCredits : cand?.photoCredits,
       wikidata: cand?.wikidata,
       wikipedia: cand?.wikipedia,
       commons: cand?.commons,

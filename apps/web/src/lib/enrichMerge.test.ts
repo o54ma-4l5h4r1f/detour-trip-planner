@@ -173,3 +173,33 @@ describe('city lookups and selection migration', () => {
     expect(out.cities).toEqual({ 'BB|Alpha': true });
   });
 });
+
+describe('streamed (provisional) details', () => {
+  const st = (places: Place[]): EnrichInput => input(places, [], { countries: { AA: true } });
+  it('a provisional answer fills in data but leaves the status; the final one settles it', () => {
+    const a = place('a');
+    const d = det({ photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/A.jpg?width=640'], photoCredits: ['https://commons.wikimedia.org/wiki/File:A.jpg'], popularity: 61.4 });
+    const early = reduceEnrichment({ ...st([a]), enrich: { a: { details: 'pending' } } }, { details: [{ id: 'a', d, final: false }] });
+    expect(early.places[0]).toMatchObject({ category: 'food', photoCredits: ['https://commons.wikimedia.org/wiki/File:A.jpg'], popularity: 61 });
+    expect(early.enrich.a?.details).toBe('pending');
+    const fin = reduceEnrichment({ ...st(early.places), enrich: early.enrich }, { details: [{ id: 'a', d, final: true }] });
+    expect(fin.enrich.a?.details).toBe('done');
+    expect(fin.timingChanged).toEqual([]); // nothing new the second time: no extra re-plan
+  });
+
+  it('a weak provisional answer changes nothing; a final null is "none", not an error; no flag keeps the old meaning', () => {
+    const a = place('a');
+    const weak = reduceEnrichment(st([a]), { details: [{ id: 'a', d: det({ matchConfidence: 0.4 }), final: false }] });
+    expect(weak.places[0]).toBe(a);
+    expect(weak.enrich.a).toBeUndefined();
+    expect(reduceEnrichment(st([a]), { details: [{ id: 'a', d: null, final: true }] }).enrich.a?.details).toBe('none');
+    expect(reduceEnrichment(st([a]), { details: [{ id: 'a', d: null }] }).enrich.a?.details).toBe('error');
+  });
+
+  it('a manual category survives every streamed answer; credits stay parallel to the photos that pass the safety filter', () => {
+    const m = place('m', { category: 'viewpoint', categorySource: 'manual' });
+    const d = det({ category: 'food', photos: ['https://evil.example/x.jpg', 'https://commons.wikimedia.org/wiki/Special:FilePath/B.jpg'], photoCredits: ['https://evil.example/c', 'https://commons.wikimedia.org/wiki/File:B.jpg'] });
+    const r = applyDetails(m, d).place;
+    expect(r).toMatchObject({ category: 'viewpoint', categorySource: 'manual', photos: ['https://commons.wikimedia.org/wiki/Special:FilePath/B.jpg'], photoCredits: ['https://commons.wikimedia.org/wiki/File:B.jpg'] });
+  });
+});

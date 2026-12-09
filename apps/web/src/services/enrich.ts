@@ -19,15 +19,26 @@
  * which also decides replan-vs-reschedule) and the host's state is re-read before every batch.
  */
 import { haversineM, type LatLng, type Place, type PlaceDetails, type PlaceRef, type ReverseGeocode } from '@detour/shared';
-import { CONFIDENT, needsCity, type EnrichBatch, type EnrichMap, type Track } from '../lib/enrichMerge';
+import { needsCity, type EnrichBatch, type EnrichMap, type Track } from '../lib/enrichMerge';
 import { anyCountry, inSelection } from '../state/selectors';
 
-export interface EnrichProvider extends EnrichProvider2 {
-  detailsBatch(refs: readonly PlaceRef[], opts: { signal?: AbortSignal; photos?: boolean }): Promise<(PlaceDetails | null)[]>;
+/** One streamed answer for the place at `index` of the batch (the provider's DetailsUpdate, narrowed). */
+export interface DetailsUpdateLite {
+  index: number;
+  place: PlaceDetails | null;
+  /** False while a later path may still improve it. */
+  final: boolean;
 }
-export interface EnrichProvider2 {
-  /** Fallback when Overpass is down (one Nominatim request per place, shared 1 req/s queue). */
-  reverseDetails?(ref: PlaceRef, signal: AbortSignal): Promise<PlaceDetails | null>;
+export interface DetailsRunOptions {
+  signal?: AbortSignal;
+  photos?: boolean;
+  /** Called per place as it resolves (possibly several times); the returned array still holds the final answers. */
+  onPlace?: (u: DetailsUpdateLite) => void;
+  /** Photo width in the URLs (cards show them at about 2x their size). */
+  width?: number;
+}
+export interface EnrichProvider {
+  detailsBatch(refs: readonly PlaceRef[], opts: DetailsRunOptions): Promise<(PlaceDetails | null)[]>;
 }
 export interface EnrichGeocoder {
   reverseBatch(
@@ -49,9 +60,10 @@ export interface EnrichHost {
 }
 
 export interface EnrichConfig {
+  /** Places per details batch (nearest first; the provider clusters them into a few Wikidata queries). */
   batchSize: number;
-  /** Most ~1 km map cells (= Overpass queries, 10-40 s each on the public servers) in one details batch. */
-  maxCells: number;
+  /** A streamed result reaches the store at most this often (ms), so the UI fills in without a write per place. */
+  flushMs: number;
   resolveBatch: number;
   cityBatch: number;
   /** First back-off; doubles per consecutive failure up to `backoffMaxMs`. */
@@ -59,23 +71,17 @@ export interface EnrichConfig {
   backoffMaxMs: number;
   /** Consecutive failures after which a track stops until retryNow(). */
   maxRetries: number;
-  /** Fallback lookups per session while Overpass is failing. */
-  fallbackCap: number;
-  /** An Overpass batch still unanswered after this long also starts the Nominatim fallback. */
-  fallbackAfterMs: number;
   /** Hidden this long -> abort all work until visible again. */
   hiddenStopMs: number;
 }
 export const DEFAULT_CONFIG: EnrichConfig = {
-  batchSize: 20,
-  maxCells: 2,
+  batchSize: 30,
+  flushMs: 250,
   resolveBatch: 4,
   cityBatch: 6,
   backoffBaseMs: 4000,
   backoffMaxMs: 60_000,
   maxRetries: 3,
-  fallbackCap: 60,
-  fallbackAfterMs: 25_000,
   hiddenStopMs: 60_000,
 };
 
@@ -95,7 +101,6 @@ export interface RuntimeStatus {
   version: number;
 }
 
-const CELL_DEG = 0.009;
 const DONE = (s: string | undefined): boolean => s === 'done' || s === 'none';
 
 /** What the status line shows: counts for the current selection (truthful: only what the data says). */
@@ -158,9 +163,6 @@ export class Enricher {
   private fails: Record<Track, number> = { details: 0, resolved: 0, city: 0 };
   private state: Record<Track, TrackState> = { details: 'idle', resolved: 'idle', city: 'idle' };
   private retryAt = 0;
-  private fallbackUsed = 0;
-  /** Places the fallback already asked about without a confident answer (Overpass may still know them). */
-  private fallbackTried = new Set<string>();
   private listeners = new Set<() => void>();
   private snap: RuntimeStatus;
   /** Provider batches started (diagnostics / tests). */
@@ -318,29 +320,6 @@ export class Enricher {
     );
   }
 
-  /**
-   * The provider asks Overpass once per ~1 km cell, so a batch of whole cells (nearest first) costs the fewest
-   * queries per place, and a first result arrives after at most `maxCells` of them instead of after twenty.
-   */
-  private cellBatch(list: Place[]): Place[] {
-    const cells = new Map<string, Place[]>();
-    for (const p of list) {
-      const c = p.coords as LatLng;
-      const k = `${Math.floor(c.lat / CELL_DEG)}:${Math.floor((c.lng * Math.cos((c.lat * Math.PI) / 180)) / CELL_DEG)}`; // same grid as the provider
-      const g = cells.get(k);
-      if (g) g.push(p);
-      else cells.set(k, [p]);
-    }
-    const out: Place[] = [];
-    let n = 0;
-    for (const g of cells.values()) {
-      if (out.length >= this.cfg.batchSize || n >= this.cfg.maxCells) break;
-      out.push(...g);
-      n++;
-    }
-    return out.slice(0, this.cfg.batchSize);
-  }
-
   private nextResolve(s: EnrichSnapshot): Place[] {
     // only what the user asked for; places of a selected country first, then the rest in file order
     const todo = s.unresolved.filter((p) => this.wanted.has(p.id) && !DONE(s.enrich[p.id]?.resolved));
@@ -417,13 +396,8 @@ export class Enricher {
       this.setState(t, 'working');
       this.inflight[t]++;
       this.peak[t] = Math.max(this.peak[t], this.inflight[t]);
-      let settled = false;
-      if (t === 'details') void this.sleep(this.cfg.fallbackAfterMs, signal).then(() => {
-          if (!settled) return this.fallback(() => settled, signal);
-          return undefined;
-        });
       try {
-        await this.run(t, batch, signal).finally(() => (settled = true));
+        await this.run(t, batch, signal);
         this.fails[t] = 0;
         if (!this.anyFailing()) this.retryAt = 0;
         this.poke(); // the other tracks may have been waiting for this one
@@ -436,7 +410,6 @@ export class Enricher {
         if (this.fails[t] >= this.cfg.maxRetries) {
           this.setState(t, 'stopped');
           this.notify();
-          if (t === 'details') await this.fallback(() => false, signal);
           await this.waitForWork(t); // retryNow() / resume() wake it
           this.fails[t] = 0;
           continue;
@@ -445,35 +418,9 @@ export class Enricher {
         this.retryAt = Date.now() + delay;
         this.setState(t, 'backoff');
         const end = Date.now() + delay;
-        if (t === 'details') await this.fallback(() => Date.now() >= end, signal);
         if (end > Date.now()) await this.sleep(end - Date.now(), signal);
       } finally {
         this.inflight[t]--;
-      }
-    }
-  }
-
-  /** Overpass is down: Nominatim reverse for the nearest scoped places, one at a time, until `end` or the cap. */
-  private async fallback(stop: () => boolean, signal: AbortSignal): Promise<void> {
-    const rev = this.provider.reverseDetails;
-    let bad = 0;
-    while (rev && !signal.aborted && !this.stopped && !stop() && this.fallbackUsed < this.cfg.fallbackCap && bad < 3) {
-      const s = this.host.get();
-      const p = this.nextDetails(s).find((x) => s.enrich[x.id]?.details !== 'pending' && !this.fallbackTried.has(x.id));
-      if (!p?.coords) return;
-      this.fallbackUsed++;
-      try {
-        const d = await rev.call(this.provider, { name: p.name, lat: p.coords.lat, lng: p.coords.lng }, signal);
-        if (signal.aborted) return;
-        if (!d) {
-          bad++;
-          continue;
-        }
-        bad = 0;
-        if ((d.matchConfidence ?? 0) < CONFIDENT) this.fallbackTried.add(p.id); // a weak guess is no answer: leave it to Overpass
-        else this.host.apply({ details: [{ id: p.id, d }] });
-      } catch {
-        bad++;
       }
     }
   }
@@ -484,7 +431,7 @@ export class Enricher {
 
   private pick(t: Track): Place[] {
     const s = this.host.get();
-    if (t === 'details') return this.cellBatch(this.nextDetails(s));
+    if (t === 'details') return this.nextDetails(s).slice(0, this.cfg.batchSize);
     if (t === 'resolved') return this.nextResolve(s).slice(0, this.cfg.resolveBatch);
     // reverse geocoding shares Nominatim's single request slot with the name lookups: they go first
     if (this.nextResolve(s).length > 0 && this.state.resolved !== 'stopped' && this.state.resolved !== 'backoff') return [];
@@ -511,13 +458,15 @@ export class Enricher {
           .map((p) => ({ id: p.id, track: t, status: 'error' as const })),
       });
     try {
-      if (t === 'details' || t === 'resolved') {
-        const out = await this.provider.detailsBatch(batch.map(ref), { signal, photos: t === 'details' });
+      if (t === 'details') {
+        await this.runDetails(batch, ref, signal);
+      } else if (t === 'resolved') {
+        const out = await this.provider.detailsBatch(batch.map(ref), { signal });
         if (signal.aborted) throw new Failure('aborted');
         const rows = batch.map((p, i) => ({ id: p.id, d: out[i] ?? null }));
         // every place failing means the service is down, not "no match"
         if (rows.every((r) => r.d === null)) throw new Failure('no answer');
-        this.host.apply(t === 'details' ? { details: rows } : { resolved: rows });
+        this.host.apply({ resolved: rows });
         if (rows.some((r) => r.d === null)) throw new Failure('partial');
       } else {
         const res = await this.geocoder.reverseBatch(
@@ -533,6 +482,38 @@ export class Enricher {
     } catch (e) {
       clearPending();
       throw e;
+    }
+  }
+
+  /**
+   * Saved places in scope: the provider streams per-place answers (Wikidata, then Wikipedia, then Nominatim, Overpass
+   * as a silent bonus); they reach the store at most every `flushMs`, so types and photos appear progressively.
+   * A provisional answer fills in data but leaves the status `pending`; the final array settles every place.
+   */
+  private async runDetails(batch: Place[], ref: (p: Place) => PlaceRef, signal: AbortSignal): Promise<void> {
+    const rows = new Map<string, { id: string; d: PlaceDetails | null; final: boolean }>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = (): void => {
+      timer = undefined;
+      if (rows.size === 0 || signal.aborted) return;
+      const list = [...rows.values()];
+      rows.clear();
+      this.host.apply({ details: list });
+    };
+    const onPlace = (u: DetailsUpdateLite): void => {
+      const p = batch[u.index];
+      if (!p || signal.aborted) return;
+      rows.set(p.id, { id: p.id, d: u.place, final: u.final });
+      timer ??= setTimeout(flush, this.cfg.flushMs);
+    };
+    try {
+      const out = await this.provider.detailsBatch(batch.map(ref), { signal, photos: true, onPlace, width: 640 });
+      if (signal.aborted) throw new Failure('aborted');
+      clearTimeout(timer);
+      rows.clear();
+      this.host.apply({ details: batch.map((p, i) => ({ id: p.id, d: out[i] ?? null, final: true })) });
+    } finally {
+      clearTimeout(timer);
     }
   }
 

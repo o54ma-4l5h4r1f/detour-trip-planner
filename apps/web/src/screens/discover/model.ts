@@ -253,20 +253,25 @@ interface GroupState {
   partial: boolean;
 }
 
-/** Nominatim and Overpass are both "OpenStreetMap" to a reader: pending while either is, failed when both are. */
+/**
+ * Nominatim and Overpass are both "OpenStreetMap" to a reader. Overpass is a bonus source: it adds to the count but
+ * never decides the state (pending, failed or partial), so a dead mirror is invisible.
+ */
 export function groupSources(sources: readonly SourceStatus[]): GroupState[] {
   return GROUP_ORDER.flatMap((group): GroupState[] => {
     const ms = sources.filter((s) => (group === 'osm' ? s.id === 'nominatim' || s.id === 'overpass' : s.id === group));
     if (ms.length === 0) return [];
-    const state: SourceStatus['state'] = ms.some((s) => s.state === 'pending')
+    const core = ms.filter((s) => !s.bonus && s.id !== 'overpass');
+    const judge = core.length > 0 ? core : ms;
+    const state: SourceStatus['state'] = judge.some((s) => s.state === 'pending')
       ? 'pending'
-      : ms.some((s) => s.state === 'ok')
+      : judge.some((s) => s.state === 'ok')
         ? 'ok'
-        : ms.some((s) => s.state === 'failed')
+        : judge.some((s) => s.state === 'failed')
           ? 'failed'
           : 'empty';
-    const partial = ms.some((s) => s.partial) || (state === 'ok' && ms.some((s) => s.state === 'failed'));
-    return [{ group, state, count: ms.reduce((n, s) => n + s.count, 0), partial }];
+    const partial = judge.some((s) => s.partial);
+    return [{ group, state: state === 'empty' && ms.some((s) => s.count > 0) ? 'ok' : state, count: ms.reduce((n, s) => n + s.count, 0), partial }];
   });
 }
 
@@ -274,26 +279,34 @@ const list = (xs: readonly string[]): string => (xs.length <= 1 ? (xs[0] ?? '') 
 const plural = (n: number): string => `${n} place${n === 1 ? '' : 's'}`;
 
 export interface SourceLine {
-  /** loading: still waiting; done: all fine; warn: shown with gaps; error: nothing to show. */
+  /** loading: still waiting; done: quiet caption; warn: amber note about gaps; error: nothing to show. */
   tone: 'loading' | 'done' | 'warn' | 'error';
   text: string;
   retry: boolean;
 }
 
+export interface SourceMeta {
+  /** `thin`: few cafés and restaurants came back (the composite provider says so). */
+  everydayCoverage?: 'good' | 'thin' | null | undefined;
+}
+
+export const THIN_NOTE = 'Few cafés and restaurants found here — public map data may be incomplete.';
+
 /**
- * What the screen says about where the places come from, truthfully for every state:
- * "Found 46 places · still checking OpenStreetMap…" while waiting, then "92 places from Wikipedia, Wikidata and
- * OpenStreetMap", or the same with what is missing and a Retry.
+ * What the screen says about where the places come from, truthfully for every state. While waiting: "Found 46
+ * places · still loading more…". When finished the amber note appears ONLY for thin everyday coverage or a failed
+ * non-bonus source; otherwise a quiet "Sources: Wikipedia, Wikidata and OpenStreetMap" (the count lives in the list heading).
  */
-export function sourceLine(sources: readonly SourceStatus[], terminal: boolean, count: number): SourceLine | null {
+export function sourceLine(sources: readonly SourceStatus[], terminal: boolean, count: number, meta: SourceMeta = {}): SourceLine | null {
   const gs = groupSources(sources);
   if (gs.length === 0) return null;
   if (!terminal) {
+    // any source still pending, the optional Overpass included: more places may still arrive
+    if (!sources.some((s) => s.state === 'pending')) return null;
     const pending = gs.filter((g) => g.state === 'pending').map((g) => GROUP_LABEL[g.group]);
-    if (pending.length === 0) return null;
     return count === 0
-      ? { tone: 'loading', text: `Searching ${list(pending)}…`, retry: false }
-      : { tone: 'loading', text: `Found ${plural(count)} · still checking ${list(pending)}…`, retry: false };
+      ? { tone: 'loading', text: `Searching ${list(pending.length > 0 ? pending : ['public map data'])}…`, retry: false }
+      : { tone: 'loading', text: `Found ${plural(count)} · still loading more…`, retry: false };
   }
   const failed = gs.filter((g) => g.state === 'failed' || g.state === 'pending');
   if (count === 0) {
@@ -302,14 +315,24 @@ export function sourceLine(sources: readonly SourceStatus[], terminal: boolean, 
       : { tone: 'done', text: 'No places found here in Wikipedia, Wikidata or OpenStreetMap.', retry: false };
   }
   const from = gs.filter((g) => g.count > 0).map((g) => GROUP_LABEL[g.group]);
-  let text = `${plural(count)} from ${list(from.length > 0 ? from : ['public map data'])}`;
+  const caption = `Sources: ${list(from.length > 0 ? from : ['public map data'])}`;
   const gaps: string[] = [];
+  const thin = meta.everydayCoverage === 'thin';
+  if (thin) gaps.push(THIN_NOTE);
   const osm = gs.find((g) => g.group === 'osm');
-  if (osm && (osm.state === 'failed' || osm.state === 'pending' || osm.partial)) gaps.push('OpenStreetMap is busy right now, so everyday spots like cafés may be missing');
+  if (osm && (osm.state === 'failed' || osm.state === 'pending' || osm.partial) && !thin) gaps.push('OpenStreetMap did not answer in full, so some places may be missing.');
   const wd = gs.find((g) => g.group === 'wikidata');
-  if (wd && (wd.state === 'failed' || wd.state === 'pending' || wd.partial)) gaps.push('Wikidata did not answer in full, so some well-known places may be missing');
+  if (wd && (wd.state === 'failed' || wd.state === 'pending' || wd.partial)) gaps.push('Wikidata did not answer in full, so some well-known places may be missing.');
   const wp = gs.find((g) => g.group === 'wikipedia');
-  if (wp && (wp.state === 'failed' || wp.state === 'pending') && gaps.length === 0) gaps.push('Wikipedia did not answer');
-  if (gaps.length > 0) text += ` — ${gaps.join('; ')}`;
-  return { tone: gaps.length > 0 ? 'warn' : 'done', text, retry: gaps.length > 0 };
+  if (wp && (wp.state === 'failed' || wp.state === 'pending') && gaps.length === 0) gaps.push('Wikipedia did not answer.');
+  if (gaps.length > 0) return { tone: 'warn', text: gaps.join(' '), retry: true };
+  return { tone: 'done', text: caption, retry: false };
+}
+
+/** Header of the result list: "161 places", or "Showing 5 of 161 places · filters on" when filters hide some. */
+export function resultsHeading(shown: number, total: number, loading: boolean): { text: string; filtered: boolean } {
+  if (loading && shown === 0) return { text: 'Searching…', filtered: false };
+  const noun = (n: number): string => `place${n === 1 ? '' : 's'}`;
+  if (shown < total) return { text: `Showing ${shown} of ${total} ${noun(total)} · filters on`, filtered: true };
+  return { text: `${total} ${noun(total)}`, filtered: false };
 }

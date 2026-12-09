@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { FIXTURE, QUIET, openSynthPlan, synthTrip } from './helpers';
+import { FIXTURE, QUIET, isolateNetwork, openSynthPlan, synthTrip } from './helpers';
 
 // 1x1 transparent PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -103,6 +103,8 @@ test.describe('keyboard order and focus', () => {
   });
 
   test('keyboard-only happy path: import, country, setup days, plan, day move, board, Later, close', async ({ page }) => {
+    // no real routing / weather answer may land in the middle of the key presses (see also the focus test below)
+    await isolateNetwork(page);
     await page.goto(QUIET);
     await page.locator('#file').setInputFiles(synthTrip(14));
     await expect(page.locator('.crow').first()).toBeVisible({ timeout: 20_000 });

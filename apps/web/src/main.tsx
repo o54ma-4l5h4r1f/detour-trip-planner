@@ -23,12 +23,14 @@ import './styles/app.css';
 import { App } from './App';
 import { hydrate, startPersisting } from './state/persist';
 import { startEnrichment } from './services/enrichRuntime';
+import { trackInteraction } from './state/interaction';
 import { checkShareHash } from './services/shareIntake';
 
 hydrate();
 startPersisting();
 checkShareHash(); // a trip in the URL fragment waits for the user's OK in the Import veil
 startEnrichment();
+trackInteraction();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

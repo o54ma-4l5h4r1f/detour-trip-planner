@@ -1,5 +1,6 @@
-import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, type ComponentType, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
+import { applyFocusIntent } from '../../state/focusIntent';
 import { DayDetail } from './DayDetail';
 import { PlanOverview } from './PlanOverview';
 import { PlanProvider } from './PlanContext';
@@ -53,6 +54,15 @@ function TravelNote({ withLine }: { withLine: boolean }) {
   );
 }
 
+/** After every store-driven commit of the lists, a recorded keyboard-focus intent (see state/focusIntent) is applied. */
+function FocusIntentHost() {
+  useStore((s) => s);
+  useLayoutEffect(() => {
+    applyFocusIntent();
+  });
+  return null;
+}
+
 export function PlanScreen() {
   const view = useStore((s) => s.planView);
   const plan = useStore((s) => s.plan);
@@ -63,6 +73,7 @@ export function PlanScreen() {
   if (v === 'board') {
     return (
       <>
+        <FocusIntentHost />
         <TravelNote withLine={false} />
         <Quiet>
           <Suspense fallback={null}>
@@ -74,6 +85,7 @@ export function PlanScreen() {
   }
   return (
     <div id="panel">
+      <FocusIntentHost />
       <TravelNote withLine />
       <PlanProvider>
         {!plan ? (

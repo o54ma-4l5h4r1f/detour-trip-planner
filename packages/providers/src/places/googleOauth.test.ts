@@ -197,10 +197,12 @@ describe('field masks and request bodies', () => {
       expect((c.body!.includedTypes as string[]).length).toBeLessThanOrEqual(50);
       expect(c.headers['X-Goog-FieldMask']).toBe(LIST_MASK);
     }
-    const first = h.calls[0]!.body!.includedTypes as string[];
-    expect(first).toContain('restaurant');
-    expect(first).toContain('cafe');
-    expect(first).not.toContain('museum');
+    // The three group requests start concurrently (async cache-key hashing), so their order is not fixed.
+    const groups = h.calls.map((c) => c.body!.includedTypes as string[]);
+    const food = groups.find((t) => t.includes('restaurant'));
+    expect(food).toBeDefined();
+    expect(food).toContain('cafe');
+    expect(food).not.toContain('museum');
   });
   it('NEARBY_TYPES map back to their category and avoid non-filterable types', () => {
     for (const [cat, types] of Object.entries(NEARBY_TYPES)) {

@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import zlib from 'node:zlib';
 
 /** Invented places only. Coordinates are in Istanbul so the app's border lookup says "TR". */
 export interface Spot {
@@ -10,7 +11,41 @@ export interface Spot {
   osm?: Record<string, string>;
   /** Saved name differs from the OSM name (low-confidence match). */
   osmName?: string;
+  /** Wikipedia knows this place and has a page image of this colour (the image is generated, never fetched). */
+  photo?: 'white' | 'black' | 'mid';
 }
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (b: Buffer): number => {
+  let c = 0xffffffff;
+  for (const x of b) c = crcTable[(c ^ x) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+const chunk = (type: string, data: Buffer): Buffer => {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+};
+/** A w x h PNG of one colour (generated here: no image fixture, nothing real). */
+export function solidPng(w: number, h: number, rgb: [number, number, number]): Buffer {
+  const row = Buffer.alloc(1 + w * 3);
+  for (let x = 0; x < w; x++) row.set(rgb, 1 + x * 3);
+  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const COLOURS: Record<NonNullable<Spot['photo']>, [number, number, number]> = { white: [255, 255, 255], black: [0, 0, 0], mid: [96, 132, 168] };
+export const photoFile = (s: Pick<Spot, 'name'> & { photo: NonNullable<Spot['photo']> }): string => `Test_${s.photo}_${s.name.replace(/[^A-Za-z0-9]+/g, '_')}.png`;
 
 export const ADDR = 'Test Sk. 1, 34110 Fatih/İstanbul, Türkiye';
 export const SPOTS: Spot[] = [
@@ -64,6 +99,10 @@ export interface Mocks {
   failFirst(n: number): void;
   blocked: string[];
   nominatimDetail: number;
+  /** Photo files requested from the (mocked) Commons / upload hosts. */
+  images: string[];
+  /** Wikipedia GeoSearch requests. */
+  wikipedia: number;
 }
 
 /**
@@ -89,6 +128,8 @@ export async function mockApis(page: Page, opts: { delayMs?: number; spots?: Spo
     failFirst: (n) => (failLeft = n),
     blocked: [],
     nominatimDetail: 0,
+    images: [],
+    wikipedia: 0,
   };
 
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -138,10 +179,11 @@ export async function mockApis(page: Page, opts: { delayMs?: number; spots?: Spo
       : [];
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
-  await page.route(/nominatim\.openstreetmap\.org\/reverse/, (r) => {
+  await page.route(/nominatim\.openstreetmap\.org\/reverse/, async (r) => {
     m.nominatimReverse++;
     const u = new URL(r.request().url());
     if (u.searchParams.get('zoom') === '18') {
+      if (gate) await gate; // the saved places' details wait too (hold()/release())
       // nearest OSM object at building zoom, with class/type and extratags
       m.nominatimDetail++;
       const at: [number, number] = [Number(u.searchParams.get('lat')), Number(u.searchParams.get('lon'))];
@@ -159,8 +201,34 @@ export async function mockApis(page: Page, opts: { delayMs?: number; spots?: Spo
       body: JSON.stringify({ address: { city: far ? 'Farville' : 'Testville', state: 'Test Province', country: 'Türkiye', country_code: 'tr' } }),
     });
   });
-  await page.route(/(wikipedia\.org|wikidata\.org|wikimedia\.org)/, (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }),
-  );
+  await page.route(/(wikipedia\.org|wikidata\.org|wikimedia\.org)/, (r) => {
+    const u = new URL(r.request().url());
+    // Wikidata is "busy" (so the Wikipedia path runs); its entity API knows nothing
+    if (u.host === 'query.wikidata.org') return r.fulfill({ status: 503, contentType: 'text/plain', body: 'busy' });
+    // page images: a generated PNG whose colour is in the file name
+    if (u.host === 'commons.wikimedia.org' && u.pathname.startsWith('/wiki/Special:FilePath/')) {
+      const file = decodeURIComponent(u.pathname.split('/').pop() ?? '');
+      m.images.push(file);
+      const colour = /white/i.test(file) ? COLOURS.white : /black/i.test(file) ? COLOURS.black : COLOURS.mid;
+      return r.fulfill({ status: 200, contentType: 'image/png', body: solidPng(320, 200, colour), headers: { 'access-control-allow-origin': '*' } });
+    }
+    if (u.host === 'upload.wikimedia.org') return r.fulfill({ status: 200, contentType: 'image/png', body: solidPng(320, 200, COLOURS.mid) });
+    if (/wikipedia\.org$/.test(u.host) && u.searchParams.get('generator') === 'geosearch') {
+      m.wikipedia++;
+      const [lat, lng] = (u.searchParams.get('ggscoord') ?? '0|0').split('|').map(Number) as [number, number];
+      const hit = spots.find((s) => s.photo && distM([lat, lng], [s.lat, s.lng]) < 60);
+      const pages = hit?.photo
+        ? [{
+            pageid: 1,
+            title: hit.name,
+            coordinates: [{ lat: hit.lat, lon: hit.lng }],
+            thumbnail: { source: `https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/${photoFile({ name: hit.name, photo: hit.photo })}/600px-${photoFile({ name: hit.name, photo: hit.photo })}`, width: 600, height: 400 },
+            description: hit.osm?.amenity === 'restaurant' ? 'restaurant in Istanbul' : 'museum in Istanbul',
+          }]
+        : [];
+      return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ query: { pages } }) });
+    }
+    return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' });
+  });
   return m;
 }

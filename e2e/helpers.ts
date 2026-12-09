@@ -77,3 +77,12 @@ export async function openSynthPlan(page: Page, n = 14, step: 'setup' | 'plan' =
     await expect(page.getByTestId('plan-day').first()).toBeVisible();
   }
 }
+
+/**
+ * Deterministic network for specs that act on the plan while it is on screen: every third-party request (road routing,
+ * weather, exchange rates, map tiles) fails at once, so no background re-time or re-plan can arrive mid-test. The app
+ * falls back to its own estimates, exactly as it does offline.
+ */
+export async function isolateNetwork(page: Page): Promise<void> {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (r) => r.abort());
+}

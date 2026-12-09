@@ -7,6 +7,9 @@ import { lookupsWaiting } from '../services/lookupGate';
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+/** Said once, in the finished line: opening hours are rare in open data (a fact, not a failure). */
+const hoursNote = (p: Progress): string => (p.withHours * 2 < p.matched ? ' (rarely in open data)' : '');
+
 /** Pure: the line to show (null = nothing to say). Exported for tests. */
 export function statusLine(
   p: Progress,
@@ -18,13 +21,13 @@ export function statusLine(
   const cityWork = t.city !== 'idle';
   if (t.details === 'stopped' && detailsWork)
     return {
-      text: `Types found for ${p.matched} of ${p.scope} places; opening hours for ${p.withHours}. The map data service was unavailable for the rest.`,
+      text: `Photos and types for ${p.matched} of ${p.scope} places · opening hours for ${p.withHours}. The public data services did not answer for the rest.`,
       done: p.scopeDone,
       total: p.scope,
       working: false,
     };
   if (rt.failing && (detailsWork || nameWork || cityWork))
-    return { text: 'Map data service is busy — will retry', done: 0, total: 0, working: false };
+    return { text: 'Public data services are busy — will retry', done: 0, total: 0, working: false };
   if (rt.paused && (detailsWork || nameWork || cityWork))
     return { text: `Place lookups paused${detailsWork ? ` · ${p.scopeDone} of ${p.scope}` : ''}`, done: p.scopeDone, total: p.scope, working: false };
   if (detailsWork) return { text: 'Looking up place details…', done: p.scopeDone, total: p.scope, working: true };
@@ -34,8 +37,8 @@ export function statusLine(
     return {
       text:
         p.matched === 0
-          ? `No confident OpenStreetMap match among ${plural(p.scope, 'place', 'places')}`
-          : `Types and hours from OpenStreetMap for ${p.matched} of ${p.scope} places · opening hours known for ${p.withHours}`,
+          ? `No confident match in public data among ${plural(p.scope, 'place', 'places')}`
+          : `Photos and types for ${p.matched} of ${p.scope} places · opening hours for ${p.withHours}${hoursNote(p)}`,
       done: p.scope,
       total: p.scope,
       working: false,

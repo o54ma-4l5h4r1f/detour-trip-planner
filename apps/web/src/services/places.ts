@@ -5,6 +5,15 @@ import { lookupsAllowed } from './lookupGate';
 let provider: PlacesProvider | null = null;
 
 /**
+ * Build-time knob for the e2e dev server only (a few Nominatim keyword searches instead of 20, so a mocked Discover
+ * query ends in seconds): `VITE_NOMINATIM_MAX_REQUESTS`. Unset in every real build.
+ */
+const nominatimMax = (): number | undefined => {
+  const n = Number((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NOMINATIM_MAX_REQUESTS);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+};
+
+/**
  * THE one place where the app's places provider is created: Wikipedia, Wikidata and OpenStreetMap
  * (Nominatim, Overpass last and optional) combined, with Wikimedia Commons photos. All keyless and CORS-open;
  * every source has its own timeout; results are cached in sessionStorage.
@@ -12,7 +21,8 @@ let provider: PlacesProvider | null = null;
  */
 export function getPlaces(): PlacesProvider {
   // own prefix and cap: big nearby responses must not evict the travel-time cache of the engine
-  return (provider ??= new CompositePlacesProvider({ cache: new SessionCache({ name: 'osm', maxBytes: 3_000_000 }) }));
+  const max = nominatimMax();
+  return (provider ??= new CompositePlacesProvider({ cache: new SessionCache({ name: 'osm', maxBytes: 3_000_000 }), ...(max ? { nominatimMaxRequests: max } : {}) }));
 }
 
 /** Tests: inject a provider (null = back to the default). */

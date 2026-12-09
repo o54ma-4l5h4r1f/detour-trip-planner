@@ -52,6 +52,8 @@ interface Net {
   nominatim: Mode;
   /** Overpass never answers (the request just hangs). */
   overpassHang: boolean;
+  /** Extra invented cafés in Overpass' answer (enough of them make the everyday coverage "good"). */
+  crowd: number;
   /** Requests seen per source. */
   seen: { wikipedia: number; wikidata: number; nominatim: number };
 }
@@ -75,7 +77,7 @@ const NOM_HITS = [
 ];
 
 async function mockNetwork(page: Page, net: Partial<Net> = {}): Promise<Net> {
-  const st: Net = { nearby: 0, failNext: 0, failMatch: null, slowNext: 0, elements: ELEMENTS, wikipedia: 'none', wikidata: 'none', nominatim: 'none', overpassHang: false, seen: { wikipedia: 0, wikidata: 0, nominatim: 0 }, ...net };
+  const st: Net = { nearby: 0, failNext: 0, failMatch: null, slowNext: 0, elements: ELEMENTS, wikipedia: 'none', wikidata: 'none', nominatim: 'none', overpassHang: false, crowd: 0, seen: { wikipedia: 0, wikidata: 0, nominatim: 0 }, ...net };
   const cors = { 'access-control-allow-origin': '*' };
   const at = (lat: number, lng: number, dx: number, dy: number) => ({ lat: lat + dy / 111_320, lng: lng + dx / (111_320 * Math.cos((lat * Math.PI) / 180)) });
   await page.route(/\/interpreter(\?|$)/, async (route: Route) => {
@@ -101,6 +103,10 @@ async function mockNetwork(page: Page, net: Partial<Net> = {}): Promise<Net> {
       const { lat: la, lon } = toLL(lat, lng, e);
       return { type: e.type, id: e.id, ...(e.type === 'node' ? { lat: la, lon } : { center: { lat: la, lon } }), tags: e.tags };
     });
+    for (let i = 0; i < st.crowd; i++) {
+      const { lat: la, lon } = toLL(lat, lng, { type: 'node', id: 0, dx: (i % 6) * 70 - 175, dy: Math.floor(i / 6) * 70 - 175, tags: {} });
+      els.push({ type: 'node', id: 7000 + i, lat: la, lon, tags: { name: `Crowd Cafe ${i}`, amenity: 'cafe' } } as never);
+    }
     // the saved "Sample Museum" of the synthetic file, as OSM would list it
     els.push({ type: 'node', id: 1100, lat: 41.0201, lon: 28.98, tags: { name: 'Sample Museum', tourism: 'museum' } } as never);
     return route.fulfill({ status: 200, headers: json, body: JSON.stringify({ elements: els }) });
@@ -212,13 +218,13 @@ test.describe('discover (mocked network)', () => {
     await page.screenshot({ path: `${SHOTS}/discover-loading-1440.png` });
     await expect(rows(page).first()).toBeVisible({ timeout: 15_000 });
     await expect(loading).toHaveCount(0);
-    expect(net.nearby).toBe(5); // one query per category group
+    expect(net.nearby).toBe(1); // one Overpass query (bonus source) for every category
     // within 4 km (default), sorted by best match (popularity minus distance)
     const names = await rowNames(page);
     expect(names).toEqual(expect.arrayContaining(['Harbor Light Tower', 'Teststadt City Museum', 'Corner Test Cafe', 'Lantern Kebab House', 'Quiet Test Park', 'Far Hill Lookout']));
     expect(names).not.toContain('Distant Cove Beach');
     expect(names[0]).toBe('Harbor Light Tower');
-    await expect(page.locator('#dres .lbl').first()).toHaveText(/^\d+ places? match$/);
+    await expect(page.getByTestId('discover-count')).toHaveText(/^\d+ places?$/); // nothing is filtered out: a plain count
     // capability-driven UI: popularity instead of rating, no price / ratings count, truthful source note
     await expect(page.getByText('Popularity at least')).toBeVisible();
     await expect(page.getByText('Rating at least')).toHaveCount(0);
@@ -226,7 +232,14 @@ test.describe('discover (mocked network)', () => {
     await expect(page.getByText('Price', { exact: true })).toHaveCount(0);
     await expect(page.locator('#pop-note')).toHaveText('Based on public notability (Wikipedia, Wikidata, tourism tags) — not a star rating');
     await expect(page.locator('.note', { hasText: 'Places from Wikipedia' })).toHaveText('Places from Wikipedia, Wikidata and OpenStreetMap. Photos from Wikimedia Commons.');
-    await expect(page.getByTestId('discover-sources')).toHaveText(/^\d+ places? from OpenStreetMap$/); // only Overpass answered in this mock
+    // few cafés and restaurants came back: the amber note says so plainly, Retry on its own row under the text
+    const thin = page.getByTestId('discover-missing');
+    await expect(thin).toHaveText('Few cafés and restaurants found here — public map data may be incomplete.Retry');
+    const tb = (await thin.locator('.dtxt').boundingBox())!;
+    const rb = (await thin.getByRole('button', { name: 'Retry' }).boundingBox())!;
+    expect(Math.abs(rb.x - tb.x)).toBeLessThan(2); // left-aligned with the text
+    expect(rb.y).toBeGreaterThan(tb.y + tb.height - 2); // below it, not floating beside the last line
+    await expect(page.getByTestId('discover-sources')).toHaveCount(0);
     await expect(page.getByText('Sample results')).toHaveCount(0);
     // row anatomy
     const tower = row(page, 'Harbor Light Tower');
@@ -273,7 +286,7 @@ test.describe('discover (mocked network)', () => {
     // distance within the same radius bucket: no new request; 5 km shows the beach
     await setRange(page, 'From your stay', 5);
     await expect(row(page, 'Distant Cove Beach')).toBeVisible();
-    expect(net.nearby).toBe(5);
+    expect(net.nearby).toBe(1);
 
     await page.getByRole('button', { name: /More filters/ }).click();
     await expect(page.getByRole('button', { name: 'Open after 21:00' })).toHaveAttribute('title', /known hours only/);
@@ -295,7 +308,7 @@ test.describe('discover (mocked network)', () => {
     // beyond the 10 km query limit the panel says so
     await setRange(page, 'From your stay', 12);
     await expect(page.getByText(/answers up to 10 km/)).toBeVisible();
-    await expect.poll(() => net.nearby, { timeout: 15_000 }).toBe(10); // bucket 10: five more requests
+    await expect.poll(() => net.nearby, { timeout: 15_000 }).toBe(2); // bucket 10: one more query
     await expect(row(page, 'Remote Falls Test')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('discover-loading')).toHaveCount(0, { timeout: 15_000 });
 
@@ -309,7 +322,7 @@ test.describe('discover (mocked network)', () => {
     await expect(page.locator('[data-out=dist]')).toHaveText('12');
     expect(await rowNames(page)).toEqual(['Corner Test Cafe']);
     await expect(page.getByTestId('discover-loading')).toHaveCount(0);
-    expect(net.nearby).toBe(10);
+    expect(net.nearby).toBe(2);
     // ... and a reload keeps the filters too
     await page.waitForTimeout(500);
     await page.reload();
@@ -522,32 +535,36 @@ test.describe('discover (mocked network)', () => {
     const firstMs = Date.now() - t0;
     expect(firstMs).toBeLessThan(8000);
     // Wikipedia / Wikidata places are there while OpenStreetMap is still being asked
-    await expect(page.getByTestId('discover-loading')).toContainText(/Found \d+ places? · still checking .*OpenStreetMap…/);
+    await expect(page.getByTestId('discover-loading')).toContainText(/Found \d+ places? · still loading more…/);
     await expect(row(page, 'Harbor Light Tower')).toBeVisible();
     await expect(row(page, 'Teststadt City Museum')).toBeVisible();
     await expect(rows(page).filter({ hasText: 'Test Song Contest' })).toHaveCount(0); // an event, not a place
     await expect(row(page, 'Harbor Light Tower').getByRole('link', { name: 'Wikipedia ↗' })).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Harbor_Light_Tower');
     await expect(row(page, 'Harbor Light Tower').locator('.ph.th')).toHaveAttribute('data-photo', 'yes');
     await page.screenshot({ path: `${SHOTS}/discover-firstpaint-1440.png` });
-    // never an endless spinner: Overpass is given up on after its budget, everything else stays
-    const miss = page.getByTestId('discover-missing');
-    await expect(miss).toContainText('OpenStreetMap is busy right now, so everyday spots like cafés may be missing', { timeout: 45_000 });
-    await expect(miss).toContainText(/^\d+ places from Wikipedia, Wikidata and OpenStreetMap/);
-    await expect(page.getByTestId('discover-loading')).toHaveCount(0);
+    // never an endless spinner: Overpass is given up on after its budget; its silence is not an error
+    await expect(page.getByTestId('discover-loading')).toHaveCount(0, { timeout: 45_000 });
     await expect(page.getByTestId('discover-skeleton')).toHaveCount(0);
+    await expect(page.getByTestId('discover-error')).toHaveCount(0);
     expect(await rowNames(page)).toEqual(expect.arrayContaining(['Harbor Light Tower', 'Old Test Quarter Mosque', 'Quayside Test Cafe', 'Harborside Test Bistro']));
-    // one request per source for Wikipedia and Wikidata (two tiers), at most 8 keyword searches
+    // only two everyday places came back: the one amber note says exactly that (and nothing about Overpass / "busy")
+    const miss = page.getByTestId('discover-missing');
+    await expect(miss).toContainText('Few cafés and restaurants found here — public map data may be incomplete.');
+    await expect(miss).not.toContainText(/busy|Overpass|did not answer/i);
+    // one request per source for Wikipedia and Wikidata (two tiers), at most 8 keyword searches in this setup
     expect(net.seen.wikipedia).toBe(1);
     expect(net.seen.wikidata).toBe(2);
     expect(net.seen.nominatim).toBeLessThanOrEqual(8);
     await page.screenshot({ path: `${SHOTS}/discover-partial-1440.png` });
-    // Overpass comes back: Retry asks again (the other sources answer from their cache)
+    // Retry asks again (Wikipedia and Wikidata answer from their cache); with enough everyday places the note turns into a quiet caption
     net.overpassHang = false;
+    net.crowd = 30;
     const before = net.seen.wikidata;
     await miss.getByRole('button', { name: 'Retry' }).click();
-    await expect(page.getByTestId('discover-sources')).toContainText('from Wikipedia, Wikidata and OpenStreetMap', { timeout: 30_000 });
+    await expect(page.getByTestId('discover-sources')).toContainText('Sources: Wikipedia, Wikidata and OpenStreetMap', { timeout: 30_000 });
     await expect(miss).toHaveCount(0);
     expect(net.seen.wikidata).toBe(before);
+    await page.screenshot({ path: `${SHOTS}/discover-caption-1440.png` });
   });
 
   test('every source failing: an error with Retry, then it works', async ({ page }) => {
@@ -562,23 +579,49 @@ test.describe('discover (mocked network)', () => {
     net.wikipedia = 'items';
     net.wikidata = 'items';
     net.nominatim = 'items';
+    net.crowd = 30;
     await err.getByRole('button', { name: 'Retry' }).click();
     await expect(page.getByTestId('discover-loading')).toBeVisible();
     await expect(rows(page).first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('discover-error')).toHaveCount(0);
-    await expect(page.getByTestId('discover-sources')).toContainText('from Wikipedia, Wikidata and OpenStreetMap', { timeout: 30_000 });
+    await expect(page.getByTestId('discover-sources')).toContainText('Sources: Wikipedia, Wikidata and OpenStreetMap', { timeout: 30_000 });
   });
 
-  test('one Overpass category group never answers: the rest stays usable, the gap is named, Retry fills it', async ({ page }) => {
-    const net = await mockNetwork(page, { failMatch: /\["shop"\]/ });
+  test('Overpass (the bonus source) failing is invisible: no amber note, no error, no repeated attempts', async ({ page }) => {
+    const net = await mockNetwork(page, { wikipedia: 'items', wikidata: 'items', nominatim: 'items', failNext: 100, crowd: 0 });
     await toDiscover(page);
-    const miss = page.getByTestId('discover-missing');
-    await expect(miss).toContainText('OpenStreetMap is busy right now', { timeout: 45_000 });
-    await expect(page.getByTestId('discover-loading')).toHaveCount(0);
-    expect(await rowNames(page)).toContain('Corner Test Cafe');
-    net.failMatch = null;
-    await miss.getByRole('button', { name: 'Retry' }).click();
-    await expect(miss).toHaveCount(0, { timeout: 30_000 });
+    await expect(rows(page).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('discover-loading')).toHaveCount(0, { timeout: 45_000 });
+    expect(net.nearby).toBe(1); // one attempt, never hammered
+    await expect(page.getByTestId('discover-error')).toHaveCount(0);
+    const note = await page.locator('#dres .dnote').allInnerTexts();
+    expect(note.join(' ')).not.toMatch(/Overpass|busy|did not answer/i);
+    expect(await rowNames(page)).toContain('Harbor Light Tower');
+  });
+
+  test('the count says how many places the filters hide, with a Clear filters link', async ({ page }) => {
+    await mockNetwork(page, { crowd: 30 });
+    await toDiscover(page);
+    await loaded(page);
+    const count = page.getByTestId('discover-count');
+    const total = Number(/^(\d+) places$/.exec(((await count.textContent()) ?? '').trim())?.[1]);
+    expect(total).toBeGreaterThan(20);
+    await page.getByRole('button', { name: 'Café' }).click();
+    await expect(count).toHaveText(new RegExp(`^Showing \\d+ of ${total} places · filters on\\s*Clear filters$`));
+    await count.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(count).toHaveText(`${total} places`);
+    await expect(page.getByRole('button', { name: 'Café' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('the list grows without jumping while sources are still loading; the first rows are usable at once', async ({ page }) => {
+    await mockNetwork(page, { wikipedia: 'items', wikidata: 'items', nominatim: 'items', overpassHang: true });
+    await toDiscover(page);
+    await expect(rows(page).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('discover-loading')).toContainText('still loading more…');
+    // a row is usable while the rest loads: open its sheet
+    await row(page, 'Harbor Light Tower').locator('.pn').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
   });
 
   test('leaving Discover stops the sources: no more Nominatim searches after going back to the file step', async ({ page }) => {

@@ -422,6 +422,11 @@ export class CompositePlacesProvider implements PlacesProvider {
     return p ?? null;
   }
 
+  /** The user asked to try again: a mirror that failed a moment ago may be asked again right away. */
+  forgetOverpassFailure(): void {
+    this.overpassFailAt = 0;
+  }
+
   /** True when an Overpass request succeeded within the last 10 minutes (the optional details attempt is worth a try). */
   get overpassRecentlyAnswered(): boolean {
     return this.overpassOkAt > 0 && Date.now() - this.overpassOkAt < OVERPASS_RECENT_MS;

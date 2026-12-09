@@ -21,6 +21,21 @@ export interface BoardCard {
   /** Position buttons: both false in the "Later" column (they are not shown there). */
   canUp: boolean;
   canDown: boolean;
+  /** The place carries a photo (it may still be loading): the card shows the photo layout once the image is ready. */
+  hasPhoto: boolean;
+}
+
+/**
+ * The day's cover: the stop with the highest popularity among those that have a photo, else the first with one.
+ * Null when no stop of the day has a photo.
+ */
+export function bestPhotoPlace(places: readonly Place[]): Place | null {
+  let best: Place | null = null;
+  for (const p of places) {
+    if (!p.photos?.[0]) continue;
+    if (!best || (p.popularity ?? -1) > (best.popularity ?? -1)) best = p;
+  }
+  return best;
 }
 
 export interface BoardLeg {
@@ -57,6 +72,8 @@ export interface BoardColumn {
   endName: string;
   endTime: string;
   rows: BoardRow[];
+  /** Stop whose photo backs the day header (null: no photo on this day). */
+  cover: Place | null;
 }
 
 export interface Board {
@@ -107,6 +124,7 @@ export function buildBoard(inp: BoardInput): Board {
             warnings: it.warnings,
             canUp: it.index > 0,
             canDown: it.index < v.stops - 1,
+            hasPhoto: !!p.photos?.[0],
           },
         });
       }
@@ -126,6 +144,7 @@ export function buildBoard(inp: BoardInput): Board {
       endName: v.endStayName,
       endTime: v.backText,
       rows,
+      cover: bestPhotoPlace(rows.flatMap((r) => (r.kind === 'card' ? [r.card.place] : []))),
     };
   });
   const later: BoardCard[] = [];
@@ -143,6 +162,7 @@ export function buildBoard(inp: BoardInput): Board {
       warnings: [],
       canUp: false,
       canDown: false,
+      hasPhoto: !!p.photos?.[0],
     });
   }
   return { columns, later };

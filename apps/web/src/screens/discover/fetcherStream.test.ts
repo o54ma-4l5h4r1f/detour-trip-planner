@@ -65,16 +65,12 @@ describe('fetcher with a streaming provider', () => {
     const { f, queries } = setup(async () =>
       healthy
         ? view(B, { wikipedia: 'ok', wikidata: 'ok', nominatim: 'ok', overpass: 'ok' }, { wikidata: 2 })
-        : { ...view(A, { wikipedia: 'ok', wikidata: 'ok', nominatim: 'ok', overpass: 'failed' }, { wikidata: 1 }) },
+        : { ...view(A, { wikipedia: 'ok', wikidata: 'failed', nominatim: 'ok', overpass: 'ok' }, { wikipedia: 1 }), degraded: true },
     );
     f.request(CENTER, 5);
     await tick(8);
-    expect(f.getSnapshot()).toMatchObject({ status: 'ready', partial: true });
-    expect(f.getSnapshot().sources.find((s) => s.id === 'overpass')?.state).toBe('failed');
-    // Overpass alone failing is remembered: coming back to the same area does not wait for it again
-    f.request({ ...CENTER }, 4);
-    await tick();
-    expect(queries).toHaveLength(1);
+    expect(f.getSnapshot()).toMatchObject({ status: 'ready', partial: true, degraded: true });
+    expect(f.getSnapshot().sources.find((s) => s.id === 'wikidata')?.state).toBe('failed');
     healthy = true;
     f.retry();
     expect(f.getSnapshot().status).toBe('loading');
@@ -82,6 +78,30 @@ describe('fetcher with a streaming provider', () => {
     expect(queries).toHaveLength(2);
     expect(f.getSnapshot()).toMatchObject({ status: 'ready', partial: false });
     expect(f.getSnapshot().items).toHaveLength(2);
+  });
+
+  it('a failed Overpass (the bonus source) is no degradation: ready, not partial, remembered, no Retry needed', async () => {
+    const { f, queries } = setup(async () => ({ ...view(B, { wikipedia: 'ok', wikidata: 'ok', nominatim: 'ok', overpass: 'failed' }, { wikidata: 2 }), degraded: false, everydayCoverage: 'good' as const }));
+    f.request(CENTER, 5);
+    await tick(8);
+    expect(f.getSnapshot()).toMatchObject({ status: 'ready', partial: false, degraded: false, everydayCoverage: 'good' });
+    f.request({ ...CENTER }, 4);
+    await tick();
+    expect(queries).toHaveLength(1); // served from memory
+    f.retry(); // nothing to retry
+    expect(f.getSnapshot().status).toBe('ready');
+  });
+
+  it('thin everyday coverage is carried to the screen and makes Retry ask again', async () => {
+    let n = 0;
+    const { f, queries } = setup(async () => ({ ...view(A, { wikipedia: 'ok', wikidata: 'ok', nominatim: 'ok', overpass: 'failed' }, { wikidata: 1 }), everydayCoverage: n++ === 0 ? ('thin' as const) : ('good' as const) }));
+    f.request(CENTER, 5);
+    await tick(8);
+    expect(f.getSnapshot().everydayCoverage).toBe('thin');
+    f.retry();
+    await tick(8);
+    expect(queries).toHaveLength(2);
+    expect(f.getSnapshot().everydayCoverage).toBe('good');
   });
 
   it('every source failing and nothing to show: error with Retry (never an endless spinner)', async () => {

@@ -1,12 +1,11 @@
 /** Wires the Enricher to the app: the store, the app's places provider, the shared reverse geocoder. */
-import { createReverseGeocoder, type OsmPlacesProvider } from '@detour/providers';
+import { createReverseGeocoder, type CompositePlacesProvider } from '@detour/providers';
 import { SessionCache } from '../engine/sessionCache';
 import { forcedOff } from '../state/lookupFlags';
 import { useStore, type State } from '../state/store';
 import { Enricher, type EnrichProvider } from './enrich';
 import { getPlaces } from './places';
 import { lookupsAllowed, resolveAllowed } from './lookupGate';
-import { nominatimDetails } from './nominatimDetails';
 
 /**
  * Background lookups follow the user's choice (Trip menu switch, one-time notice in Explore). The one forced opt-out is
@@ -17,13 +16,24 @@ export const enrichDisabled = forcedOff;
 /** Lookups may run: the one gate (switch on, not forced off, notice answered with OK). */
 export const lookupsActive = (s: Pick<State, 'lookups'>): boolean => lookupsAllowed(s);
 
+/**
+ * Saved places go through the composite provider's keyless path (Wikidata, Wikipedia, Nominatim reverse; a short
+ * silent Overpass try only when a mirror answered recently). Overpass trouble is never reported to the user.
+ */
 const provider: EnrichProvider = {
-  reverseDetails: (ref, signal) => nominatimDetails(ref, signal),
   detailsBatch: (refs, opts) => {
-    const p = getPlaces() as Partial<OsmPlacesProvider>;
-    return typeof p.detailsBatch === 'function'
-      ? p.detailsBatch(refs, opts)
-      : Promise.all(refs.map((r) => getPlaces().details(r).catch(() => null)));
+    const p = getPlaces() as Partial<CompositePlacesProvider>;
+    if (typeof p.detailsBatch !== 'function') return Promise.all(refs.map((r) => getPlaces().details(r).catch(() => null)));
+    const { signal, photos, onPlace, width } = opts;
+    return p.detailsBatch(refs, {
+      ...(signal ? { signal } : {}),
+      ...(photos !== undefined ? { photos } : {}),
+      ...(onPlace ? { onPlace: (u) => onPlace({ index: u.index, place: u.place, final: u.final }) } : {}),
+      ...(width ? { width } : {}),
+      maxNominatim: 40,
+      overpass: 'auto',
+      overpassBudgetMs: 10_000,
+    });
   },
 };
 
