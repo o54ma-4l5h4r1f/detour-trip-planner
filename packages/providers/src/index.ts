@@ -32,7 +32,7 @@ export {
   type ReverseBatchResult,
   type ReverseGeocoder,
 } from './geocode';
-export type { NearbyQuery, PlaceDetails, PlaceRef, PlacesProvider } from './places/types';
+export type { NearbyQuery, PlaceDetails, PlaceRef, PlacesProvider, ResolvedPhoto } from './places/types';
 export { isIndoor, matchesFilters, opensAfter21 } from './places/types';
 export {
   buildMockPlace,
@@ -44,13 +44,32 @@ export {
 } from './places/mock';
 export {
   CATEGORY_TYPES,
+  DEFAULT_SESSION_BUDGET,
   decodePhotoRef,
+  DETAIL_MASK,
+  GOOGLE_FATAL_CODES,
+  GOOGLE_SESSION_TTL,
   GooglePlacesProvider,
+  isGooglePhotoName,
+  LIST_MASK,
+  NEARBY_GROUPS,
+  NEARBY_TYPES,
   parseGooglePlace,
   parseHours,
+  redact as redactSecrets,
   typesToCategory,
+  type GoogleAuth,
   type GoogleOptions,
 } from './places/google';
+export { pickGoogleMatch, type GoogleMatchWanted } from './places/googleMatch';
+export {
+  GOOGLE_CAPABILITIES,
+  GoogleRatingsOverlay,
+  mergeGoogleInto,
+  mergeNearby,
+  type GoogleState,
+  type OverlayStreamResult,
+} from './places/googleOverlay';
 export {
   MAX_MATRIX_NODES,
   MAX_ROUTE_POINTS,
@@ -86,12 +105,20 @@ export { bestNameScore, foldText, MATCH_MIN_NAME, nameSimilarity, pickBest, sign
 export { commonsFileUrl, resizePhotoUrl } from './osm/photos';
 export type { PlacesCapabilities } from './places/types';
 export {
+  BONUS_SOURCES,
   CompositePlacesProvider,
   DEFAULT_BUDGET_MS,
+  everydayCoverageOf,
+  expectedEveryday,
+  OVERPASS_COOLDOWN_MS,
+  OVERPASS_RECENT_MS,
   mergePlaces,
   OVERPASS_GROUPS,
   SOURCE_IDS,
   type CompositeOptions,
+  type DetailsBatchOptions,
+  type DetailsBatchReport,
+  type EverydayCoverage,
   type SourceContext,
   type SourceId,
   type SourceInput,
@@ -106,4 +133,20 @@ export { pickClass, pickFromDescription, tagsFromClassLabel, CLASS_TABLE } from 
 export { popularityFromSitelinks } from './wiki/popularity';
 export { buildSparql, parseSparql, tiersFor, wikidataNearby, type WikidataResult } from './wiki/wikidataNearby';
 export { geoSearchUrl, parseGeoSearch, wikipediaNearby } from './wiki/wikipediaNearby';
-export { KEYWORDS as NOMINATIM_KEYWORDS, MAX_NOMINATIM_REQUESTS, nominatimNearby, placeFromHit, popularityFromImportance, viewbox } from './wiki/nominatimNearby';
+export { DEFAULT_NOMINATIM_REQUESTS, KEYWORDS as NOMINATIM_KEYWORDS, MAX_NOMINATIM_REQUESTS, MAX_PAGES as NOMINATIM_MAX_PAGES, nominatimNearby, tilesFor, placeFromHit, popularityFromImportance, viewbox } from './wiki/nominatimNearby';
+export {
+  acceptReverse,
+  clusterPoints,
+  DEFAULT_MAX_NOMINATIM,
+  languagesFor,
+  pickWikiMatch,
+  wikiDetailsBatch,
+  wikiNameScore,
+  type DetailsPath,
+  type DetailsReport,
+  type DetailsUpdate,
+  type WikiDetailsDeps,
+  type WikiDetailsOptions,
+  type WikiDetailsResult,
+  type WikiRef,
+} from './wiki/wikiDetails';

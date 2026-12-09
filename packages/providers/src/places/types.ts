@@ -15,6 +15,12 @@ export interface NearbyQuery {
   limit?: number;
 }
 
+/** A loadable image plus the attributions that must be displayed with it (Google Place Photos terms). */
+export interface ResolvedPhoto {
+  url: string;
+  credits: { name: string; uri?: string }[];
+}
+
 export interface PlacesProvider {
   /** True for providers that fabricate data. */
   readonly mock: boolean;
@@ -27,6 +33,11 @@ export interface PlacesProvider {
   photoDataUrl?(ref: string, maxWidth: number): string;
   /** Directly loadable image URL for a `photos[]` entry at the requested width (mock: data URL). */
   photoUrl?(ref: string, maxWidth: number): string;
+  /**
+   * Providers whose photos need authenticated resolution (Google with OAuth: no key in a URL) turn a `photos[]` entry
+   * into a loadable URL here. Providers that return direct URLs may omit it.
+   */
+  resolvePhoto?(photoName: string, maxWidthPx: number): Promise<ResolvedPhoto | null>;
 }
 
 export const INDOOR_CATEGORIES: ReadonlySet<Category> = new Set([

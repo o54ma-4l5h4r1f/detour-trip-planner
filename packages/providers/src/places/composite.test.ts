@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryCache } from '../core';
-import { balance, CompositePlacesProvider, mergePlaces, type SourceId, type SourceRunner } from './composite';
+import { balance, CompositePlacesProvider, expectedEveryday, mergePlaces, type SourceId, type SourceRunner } from './composite';
 import type { PlaceDetails } from './types';
 
 const C = { lat: 41.0, lng: 29.0 };
@@ -213,26 +213,54 @@ describe('CompositePlacesProvider.nearbyStream', () => {
     expect((await p.nearbyStream({ ...q, limit: 1 })).items).toHaveLength(1);
   });
 
-  it('default Overpass runner: one request per group, never more than the groups, failure of some groups = partial', async () => {
-    const calls: string[] = [];
+  it('default Overpass runner is a bonus: ONE request, a failure is no degraded state and is not retried for a while', async () => {
+    const calls: Array<string[] | undefined> = [];
+    let fail = true;
     const overpass = {
       async nearby(query: { categories?: string[] }) {
-        calls.push((query.categories ?? []).join('+'));
-        if (query.categories?.includes('shopping')) throw new Error('busy');
-        return [pd({ name: `OP ${calls.length}`, category: 'food' })];
+        calls.push(query.categories);
+        if (fail) throw new Error('busy');
+        return [pd({ name: 'OP', category: 'food' })];
       },
     };
     const p = new CompositePlacesProvider({
       cache: new MemoryCache(),
       overpass: overpass as never,
-      runners: { wikipedia: async () => undefined, wikidata: async () => undefined, nominatim: async () => undefined },
+      runners: { wikipedia: async (_q, { emit }) => emit([wp('Test Tower', 'Q1')]), wikidata: async () => undefined, nominatim: async () => undefined },
     });
+    const r = await p.nearbyStream({ ...q, categories: ['food', 'activity'] });
+    expect(calls).toEqual([['food', 'activity']]);
+    expect(r.statuses.overpass).toMatchObject({ state: 'failed', bonus: true });
+    expect(r.degraded).toBe(false);
+    // cooled down: no second request
+    await p.nearbyStream(q);
+    expect(calls).toHaveLength(1);
+    expect(p.overpassRecentlyAnswered).toBe(false);
+  });
+
+  it('degraded reflects non-bonus sources only; a healthy Overpass marks itself as answered', async () => {
+    const overpass = { nearby: async () => [pd({ name: 'OP', category: 'food' })] };
+    const boom: SourceRunner = async () => {
+      throw new Error('HTTP 502');
+    };
+    const p = new CompositePlacesProvider({ cache: new MemoryCache(), overpass: overpass as never, runners: { wikipedia: async () => undefined, wikidata: boom, nominatim: async () => undefined } });
     const r = await p.nearbyStream(q);
-    expect(calls).toEqual(['food+cafe', 'shopping', 'nature+water', 'viewpoint+culture', 'activity']);
-    expect(r.statuses.overpass).toMatchObject({ state: 'ok', partial: true });
-    calls.length = 0;
-    await p.nearbyStream({ ...q, categories: ['cafe', 'activity'] });
-    expect(calls).toEqual(['cafe', 'activity']);
+    expect(r.degraded).toBe(true);
+    expect(r.statuses.overpass).toMatchObject({ state: 'ok', count: 1 });
+    expect(p.overpassRecentlyAnswered).toBe(true);
+  });
+
+  it('everydayCoverage: thin until enough food + cafe places came back for the radius; irrelevant when not asked for', async () => {
+    const eats = (n: number) => Array.from({ length: n }, (_, i) => pd({ name: `Eat ${i}`, category: i % 2 ? 'cafe' : 'food', coords: east(10 * i) }));
+    const none: SourceRunner = async () => undefined;
+    const mkc = (items: PlaceDetails[]) => mk({ wikipedia: none, wikidata: none, nominatim: async (_q, { emit }) => emit(items), overpass: none });
+    expect(expectedEveryday(1000)).toBe(10);
+    expect(expectedEveryday(5000)).toBe(26);
+    expect(expectedEveryday(50_000)).toBe(30);
+    expect((await mkc(eats(3)).nearbyStream({ ...q, radiusM: 1000 })).everydayCoverage).toBe('thin');
+    expect((await mkc(eats(12)).nearbyStream({ ...q, radiusM: 1000 })).everydayCoverage).toBe('good');
+    expect((await mkc(eats(12)).nearbyStream({ ...q, radiusM: 5000 })).everydayCoverage).toBe('thin');
+    expect((await mkc([]).nearbyStream({ ...q, radiusM: 1000, categories: ['culture'] })).everydayCoverage).toBe('good');
   });
 
   it('capabilities stay "no ratings, no price"; details/photos delegate to the OSM provider', async () => {

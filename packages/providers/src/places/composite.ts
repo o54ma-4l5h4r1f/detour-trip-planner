@@ -1,16 +1,22 @@
 /**
  * Discover candidates from several keyless public sources at once, so one broken service never empties the screen:
  *   Wikipedia GeoSearch (first paint, ~1-2 s) -> Wikidata SPARQL (famous first, ~2-8 s) -> Nominatim keyword
- *   searches (everyday places, 1 req/s) -> Overpass LAST and optional (single attempt per group, hard cap).
+ *   searches (everyday places, paged + tiled, 1 req/s, request budget) -> Overpass as a BONUS (ONE attempt, 8 s cap;
+ *   public mirrors have been down for weeks, so a failure is not a degraded state and a dead mirror is not retried
+ *   for a few minutes).
  * Every source has its own timeout, so the stream ALWAYS reaches a terminal state: each source ends `ok`, `empty`
  * or `failed` (`partial` when it delivered something and then failed or timed out). Results are merged by Wikidata
- * id, OSM id, then normalised name within 60 m, preferring the richer record. details()/photos delegate to the
- * OSM provider; photos already in hand (Wikidata image, Wikipedia thumbnail) are used without a request.
+ * id, OSM id, then normalised name within 60 m, preferring the richer record. `degraded` is only about the
+ * non-bonus sources; `everydayCoverage` says whether enough food/cafe places actually came back.
+ *
+ * details()/detailsBatch() for SAVED places go keyless first (wiki/wikiDetails.ts: Wikidata -> Wikipedia ->
+ * Nominatim reverse), Overpass only as a short optional last attempt when a mirror answered recently.
  */
 import { haversineM, type Category, type LatLng } from '@detour/shared';
-import { ProviderError, resolveDeps, type ProviderDeps } from '../core';
+import { ProviderError, resolveDeps, type KeyValueCache, type ProviderDeps } from '../core';
 import { foldText, nameSimilarity } from '../osm/match';
 import { OSM_CAPABILITIES, OsmPlacesProvider, type BatchOptions, type OsmOptions } from '../osm/OsmPlacesProvider';
+import { wikiDetailsBatch, type DetailsPath, type DetailsReport, type DetailsUpdate, type WikiDetailsResult } from '../wiki/wikiDetails';
 import type { PhotoResult } from '../osm/photos';
 import { commonsFileFromUrl } from '../wiki/images';
 import { nominatimNearby } from '../wiki/nominatimNearby';
@@ -33,11 +39,19 @@ export interface SourceStatus {
   firstMs: number | null;
   endMs: number | null;
   error?: string;
+  /** Bonus source (Overpass): never counts towards `degraded`, the UI need not mention its failure. */
+  bonus?: boolean;
 }
+
+/** `thin`: few food/cafe places came back for the radius (the UI may say so); `good`: enough, or not asked for. */
+export type EverydayCoverage = 'good' | 'thin';
 
 export interface StreamView {
   items: PlaceDetails[];
   statuses: Record<SourceId, SourceStatus>;
+  /** Always set by the composite (optional so hand-built views stay valid). True when a NON-bonus source failed or only partly answered (Overpass never does this). */
+  degraded?: boolean;
+  everydayCoverage?: EverydayCoverage;
 }
 export interface StreamHandlers {
   /** A source delivered (more) places. `items` is what it just added, `view` the whole merged state. */
@@ -55,7 +69,20 @@ export interface SourceContext {
 /** Resolves normally (possibly `{ partial: true }`) or throws when the source delivered nothing usable. */
 export type SourceRunner = (q: NearbyQuery, ctx: SourceContext) => Promise<{ partial?: boolean } | void>;
 
-export const DEFAULT_BUDGET_MS: Record<SourceId, number> = { wikipedia: 8_000, wikidata: 25_000, nominatim: 30_000, overpass: 20_000 };
+export const DEFAULT_BUDGET_MS: Record<SourceId, number> = { wikipedia: 8_000, wikidata: 25_000, nominatim: 34_000, overpass: 8_000 };
+export const BONUS_SOURCES: ReadonlySet<SourceId> = new Set<SourceId>(['overpass']);
+/** After a failed Overpass attempt it is not tried again for this long; "answered recently" means within this age. */
+export const OVERPASS_COOLDOWN_MS = 5 * 60_000;
+export const OVERPASS_RECENT_MS = 10 * 60_000;
+
+/** Food + cafe places expected for a search radius before the everyday coverage counts as good. */
+export const expectedEveryday = (radiusM: number): number => Math.min(30, Math.round(6 + 4 * (radiusM / 1000)));
+/** Pure: coverage from the merged places (before any category filter). */
+export function everydayCoverageOf(places: readonly PlaceDetails[], radiusM: number, want: ReadonlySet<Category> | null): EverydayCoverage {
+  if (want && !want.has('food') && !want.has('cafe')) return 'good';
+  const n = places.filter((p) => p.category === 'food' || p.category === 'cafe').length;
+  return n >= expectedEveryday(radiusM) ? 'good' : 'thin';
+}
 
 // ───────────── merge ─────────────
 
@@ -198,6 +225,26 @@ export interface CompositeOptions extends ProviderDeps {
   budgetMs?: Partial<Record<SourceId, number>>;
   /** Replace a source (tests). */
   runners?: Partial<Record<SourceId, SourceRunner>>;
+  /** Network requests of one Discover query's Nominatim source (default 20, about 22 s). */
+  nominatimMaxRequests?: number;
+}
+
+export interface DetailsBatchOptions extends BatchOptions {
+  /** Called as each place resolves, and again if a later path improves it (the UI fills in as data arrives). */
+  onPlace?: (u: DetailsUpdate) => void;
+  /** Nominatim reverse requests for places the wiki sources do not know (default 40; 0 = none). */
+  maxNominatim?: number;
+  /** `auto` (default): one short Overpass try only when a mirror answered recently; `never`; `always`. */
+  overpass?: 'auto' | 'never' | 'always';
+  /** Wall-clock cap of the optional Overpass try (default 10 s). */
+  overpassBudgetMs?: number;
+  /** Photo width in URLs (default 800). */
+  width?: number;
+}
+
+export interface DetailsBatchReport extends Pick<WikiDetailsResult, 'places' | 'reports' | 'requests' | 'errors'> {
+  /** What the optional Overpass attempt did. */
+  overpass: 'skipped' | 'ok' | 'failed';
 }
 
 /**
@@ -234,13 +281,21 @@ export class CompositePlacesProvider implements PlacesProvider {
   private overpass: Pick<OsmPlacesProvider, 'nearby'>;
   private runners: Record<SourceId, SourceRunner>;
   private budget: Record<SourceId, number>;
+  private deps: { fetch: typeof fetch; cache: KeyValueCache };
+  private wikiHeaders: Record<string, string> | undefined;
+  private userAgent: string | undefined;
+  private overpassOkAt = 0;
+  private overpassFailAt = 0;
 
   constructor(opts: CompositeOptions = {}) {
     const deps = resolveDeps(opts);
     const o = opts.osmOptions ?? {};
     this.osm = opts.osm ?? new OsmPlacesProvider({ ...o, ...deps });
-    this.overpass = opts.overpass ?? new OsmPlacesProvider({ ...o, ...deps, maxAttempts: 1, timeoutMs: DEFAULT_BUDGET_MS.overpass });
     this.budget = { ...DEFAULT_BUDGET_MS, ...opts.budgetMs };
+    this.overpass = opts.overpass ?? new OsmPlacesProvider({ ...o, ...deps, maxAttempts: 1, timeoutMs: this.budget.overpass });
+    this.deps = deps;
+    this.wikiHeaders = opts.headers;
+    this.userAgent = opts.nominatimUserAgent;
     const wd = { fetch: deps.fetch, cache: deps.cache, headers: opts.headers };
     const lang = opts.lang ?? 'en';
     this.runners = {
@@ -254,26 +309,22 @@ export class CompositePlacesProvider implements PlacesProvider {
       nominatim: async (q, { signal, emit }) => {
         const r = await nominatimNearby(
           { fetch: deps.fetch, cache: deps.cache, userAgent: opts.nominatimUserAgent },
-          { lat: q.lat, lng: q.lng, radiusM: q.radiusM, categories: q.categories, signal, onBatch: (items) => emit(items) },
+          { lat: q.lat, lng: q.lng, radiusM: q.radiusM, categories: q.categories, signal, maxRequests: opts.nominatimMaxRequests, deadlineMs: Math.max(1000, this.budget.nominatim - 4000), onBatch: (items) => emit(items) },
         );
         return r.failed > 0 ? { partial: true } : undefined;
       },
       overpass: async (q, { signal, emit }) => {
-        const want = q.categories && q.categories.length > 0 ? new Set(q.categories) : null;
-        const groups = OVERPASS_GROUPS.map((g) => g.filter((c) => !want || want.has(c))).filter((g) => g.length > 0);
-        let ok = 0;
-        let last: unknown = null;
-        for (const categories of groups) {
-          if (signal.aborted) break;
-          try {
-            emit(await this.overpass.nearby({ ...q, radiusM: Math.min(q.radiusM, 10_000), categories: [...categories] }, { signal }));
-            ok++;
-          } catch (e) {
-            last = e;
-          }
+        // bonus: ONE attempt (all wanted categories in one query); a mirror that just failed is left alone for a while
+        if (this.overpassFailAt > this.overpassOkAt && Date.now() - this.overpassFailAt < OVERPASS_COOLDOWN_MS) return;
+        const categories = q.categories && q.categories.length > 0 ? [...q.categories] : undefined;
+        try {
+          const items = await this.overpass.nearby({ ...q, radiusM: Math.min(q.radiusM, 10_000), limit: 200, ...(categories ? { categories } : {}) }, { signal });
+          this.overpassOkAt = Date.now();
+          emit(items);
+        } catch (e) {
+          if (!signal.aborted) this.overpassFailAt = Date.now();
+          throw e;
         }
-        if (groups.length > 0 && ok === 0) throw last instanceof Error ? last : new ProviderError(502, 'upstream_error', 'Overpass is unavailable');
-        return ok < groups.length ? { partial: true } : undefined;
       },
       ...opts.runners,
     };
@@ -291,14 +342,16 @@ export class CompositePlacesProvider implements PlacesProvider {
     const limit = Math.max(1, Math.min(q.limit ?? 300, 600));
     const inputs = new Map<SourceId, SourceInput>();
     const statuses = Object.fromEntries(
-      SOURCE_IDS.map((id) => [id, { id, state: 'pending', count: 0, partial: false, firstMs: null, endMs: null } satisfies SourceStatus]),
+      SOURCE_IDS.map((id) => [id, { id, state: 'pending', count: 0, partial: false, firstMs: null, endMs: null, ...(BONUS_SOURCES.has(id) ? { bonus: true } : {}) } satisfies SourceStatus]),
     ) as Record<SourceId, SourceStatus>;
 
     const view = (): StreamView => {
-      const merged = mergePlaces([...inputs.values()])
-        .filter((p) => (!want || want.has(p.category)) && matchesFilters(p, rest));
+      const all = mergePlaces([...inputs.values()]);
+      const merged = all.filter((p) => (!want || want.has(p.category)) && matchesFilters(p, rest));
       const capped = balance(merged, limit);
-      return { items: capped, statuses: Object.fromEntries(SOURCE_IDS.map((id) => [id, { ...statuses[id] }])) as Record<SourceId, SourceStatus> };
+      const snapshot = Object.fromEntries(SOURCE_IDS.map((id) => [id, { ...statuses[id] }])) as Record<SourceId, SourceStatus>;
+      const degraded = SOURCE_IDS.some((id) => !BONUS_SOURCES.has(id) && (snapshot[id].state === 'failed' || (snapshot[id].partial && snapshot[id].state !== 'pending')));
+      return { items: capped, statuses: snapshot, degraded, everydayCoverage: everydayCoverageOf(all, q.radiusM, want) };
     };
     const accept = (items: readonly PlaceDetails[]): PlaceDetails[] =>
       items.filter((p) => p.coords && haversineM(centre, p.coords) <= q.radiusM + 50 && (!want || want.has(p.category)));
@@ -358,17 +411,117 @@ export class CompositePlacesProvider implements PlacesProvider {
   /** All sources, awaited. Rejects only when every source failed (nothing to show). */
   async nearby(q: NearbyQuery): Promise<PlaceDetails[]> {
     const r = await this.nearbyStream(q);
-    if (r.items.length === 0 && SOURCE_IDS.every((id) => r.statuses[id].state === 'failed'))
+    if (r.items.length === 0 && SOURCE_IDS.every((id) => BONUS_SOURCES.has(id) || r.statuses[id].state === 'failed'))
       throw new ProviderError(502, 'upstream_error', 'Wikipedia, Wikidata and OpenStreetMap are unavailable');
     return r.items;
   }
 
-  details(ref: PlaceRef): Promise<PlaceDetails | null> {
-    return this.osm.details(ref);
+  /** Keyless first (Wikidata / Wikipedia / Nominatim), see `detailsBatch`. */
+  async details(ref: PlaceRef): Promise<PlaceDetails | null> {
+    const [p] = await this.detailsBatch([ref], { photos: true });
+    return p ?? null;
   }
-  /** Background enrichment of saved places keeps using the OSM provider's batched matching. */
-  detailsBatch(refs: readonly PlaceRef[], opts?: BatchOptions): Promise<(PlaceDetails | null)[]> {
-    return this.osm.detailsBatch(refs, opts);
+
+  /** True when an Overpass request succeeded within the last 10 minutes (the optional details attempt is worth a try). */
+  get overpassRecentlyAnswered(): boolean {
+    return this.overpassOkAt > 0 && Date.now() - this.overpassOkAt < OVERPASS_RECENT_MS;
+  }
+
+  /**
+   * Saved places without Overpass, streamed: `opts.onPlace` fires per place as the wiki batch, then Nominatim
+   * reverse, then the optional short Overpass try deliver. `photos: true` adds Commons gallery images.
+   * Result order = input order; the placeholder object (`matchConfidence` 0, category `other`) = nothing matched,
+   * null = no usable name/coordinates. Rejects with `aborted` when cancelled.
+   */
+  async detailsBatch(refs: readonly PlaceRef[], opts: DetailsBatchOptions = {}): Promise<(PlaceDetails | null)[]> {
+    return (await this.detailsBatchReport(refs, opts)).places;
+  }
+
+  /** Like `detailsBatch`, plus per-ref `source` / `tried` paths and request counts (fair-use accounting). */
+  async detailsBatchReport(refs: readonly PlaceRef[], opts: DetailsBatchOptions = {}): Promise<DetailsBatchReport> {
+    const noReq = { sparql: 0, wikidataApi: 0, wikipedia: 0, nominatim: 0, commons: 0 };
+    let wiki: WikiDetailsResult;
+    try {
+      wiki = await wikiDetailsBatch(
+        { fetch: this.deps.fetch, cache: this.deps.cache, headers: this.wikiHeaders, userAgent: this.userAgent },
+        refs,
+        {
+          signal: opts.signal,
+          photos: opts.photos,
+          width: opts.width,
+          maxNominatim: opts.maxNominatim,
+          onPlace: opts.onPlace,
+          onProgress: opts.onProgress,
+        },
+      );
+    } catch (e) {
+      if (isAbort(e) || opts.signal?.aborted) throw e;
+      // every keyless request failed: the OSM provider is the last resort (it throws when it fails too)
+      const places = await this.osm.detailsBatch(refs, opts);
+      return { places, reports: places.map((p) => ({ source: p?.source ?? 'none', tried: ['overpass'] as DetailsPath[], confidence: p?.matchConfidence ?? 0 })), requests: noReq, errors: [], overpass: 'ok' };
+    }
+    const { places, reports } = wiki;
+    const emit = (i: number, final = true): void => opts.onPlace?.({ index: i, place: places[i] ?? null, report: reports[i] as DetailsReport, final });
+
+    // name-only refs: Nominatim name search through the OSM provider (no Overpass involved)
+    const nameOnly = refs.flatMap((r, i) => (places[i] === null && r.name?.trim() && !(Number.isFinite(r.lat) && Number.isFinite(r.lng)) && !/^osm:/.test(r.placeId ?? '') ? [i] : []));
+    if (nameOnly.length > 0 && (opts.maxNominatim ?? 1) > 0) {
+      try {
+        const got = await this.osm.detailsBatch(nameOnly.map((i) => refs[i] as PlaceRef), opts.signal ? { signal: opts.signal } : {});
+        nameOnly.forEach((i, j) => {
+          const p = got[j] ?? null;
+          if (!p) return;
+          places[i] = p;
+          reports[i] = { source: p.source ?? 'none', tried: ['nominatim-search'], confidence: p.matchConfidence ?? 0 };
+          emit(i);
+        });
+      } catch (e) {
+        if (isAbort(e) || opts.signal?.aborted) throw e;
+      }
+    }
+
+    // optional, short, silent: only when a mirror answered recently (or the caller insists)
+    let overpass: DetailsBatchReport['overpass'] = 'skipped';
+    const mode = opts.overpass ?? 'auto';
+    if (mode === 'always' || (mode === 'auto' && this.overpassRecentlyAnswered)) {
+      const idx = refs.flatMap((r, i) => (r.name?.trim() && Number.isFinite(r.lat) && Number.isFinite(r.lng) && (places[i]?.hours ?? null) === null ? [i] : []));
+      if (idx.length > 0) {
+        const ctl = new AbortController();
+        const onParent = (): void => ctl.abort();
+        opts.signal?.addEventListener('abort', onParent, { once: true });
+        const timer = setTimeout(() => ctl.abort(), opts.overpassBudgetMs ?? 10_000);
+        try {
+          const got = await this.osm.detailsBatch(idx.map((i) => refs[i] as PlaceRef), { signal: ctl.signal });
+          this.overpassOkAt = Date.now();
+          overpass = 'ok';
+          idx.forEach((i, j) => {
+            const o = got[j];
+            if (!o || o.source !== 'osm' || (o.matchConfidence ?? 0) < 0.6) return;
+            const cur = places[i];
+            const merged: PlaceDetails = cur && (cur.matchConfidence ?? 0) >= 0.6 ? { ...cur } : { ...o };
+            if (cur && (cur.matchConfidence ?? 0) >= 0.6) {
+              if (!merged.hours && o.hours) merged.hours = o.hours;
+              if (!merged.website && o.website) merged.website = o.website;
+              if (!merged.phone && o.phone) merged.phone = o.phone;
+              if (merged.category === 'other' && o.category !== 'other') Object.assign(merged, { category: o.category, visitMinutes: o.visitMinutes, indoor: o.indoor, providerTypes: o.providerTypes });
+            }
+            if (JSON.stringify(merged) === JSON.stringify(cur)) return;
+            places[i] = merged;
+            const r = reports[i] as DetailsReport;
+            reports[i] = { source: cur && (cur.matchConfidence ?? 0) >= 0.6 ? r.source : 'osm', tried: [...r.tried, 'overpass'], confidence: Math.max(r.confidence, o.matchConfidence ?? 0) };
+            emit(i);
+          });
+        } catch (e) {
+          if (opts.signal?.aborted) throw new ProviderError(499, 'aborted', 'Request aborted');
+          overpass = 'failed';
+          this.overpassFailAt = Date.now();
+        } finally {
+          clearTimeout(timer);
+          opts.signal?.removeEventListener('abort', onParent);
+        }
+      }
+    }
+    return { places, reports, requests: wiki.requests, errors: wiki.errors, overpass };
   }
   photosFor(p: Pick<PlaceDetails, 'wikidata' | 'wikipedia' | 'commons'>, width?: number): Promise<PhotoResult> {
     return this.osm.photosFor(p, width);

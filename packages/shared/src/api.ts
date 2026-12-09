@@ -114,6 +114,8 @@ export interface PlaceRef {
   name?: string;
   lat?: number;
   lng?: number;
+  /** Upper case ISO 3166-1 alpha-2 when known; lets name-only lookups bias towards a country. */
+  countryCode?: string;
 }
 
 export interface PlaceDetails {
@@ -152,6 +154,8 @@ export interface PlaceDetails {
   commons?: string;
   /** Attribution pages (Commons file pages), parallel to `photos`. */
   photoCredits?: string[];
+  /** Structured author attributions per photo (parallel to `photos`); must be shown with Google photos. */
+  photoAttributions?: { name: string; uri?: string }[][];
   /** Upper case ISO 3166-1 alpha-2, when the provider knows it. */
   countryCode?: string;
   /** 0..100 notability heuristic from public tags (NOT a rating). Providers without ratings only. */

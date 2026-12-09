@@ -67,6 +67,7 @@ describe('google parsing', () => {
     expect(p.hours![1]).toEqual([{ open: 480, close: 1320 }]);
     expect(p.hours![5]).toEqual([{ open: 1080, close: 1440 + 150 }]); // past midnight
     expect(p.hours![0]).toEqual([]);
+    expect(p.photos[0]).toBe('places/ChIJabc123/photos/AUy1_x-Z');
     expect(decodePhotoRef(p.photos[0]!)).toBe('places/ChIJabc123/photos/AUy1_x-Z');
   });
   it('handles missing data', () => {

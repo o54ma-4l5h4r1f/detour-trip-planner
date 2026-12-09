@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryCache } from '../core';
 import { setGeocodeSpacing } from '../geocode';
 import { photoFromP18, photoFromThumbnail } from './images';
-import { KEYWORDS, MAX_NOMINATIM_REQUESTS, nominatimNearby, placeFromHit, popularityFromImportance, searchUrl, viewbox, type NominatimHit } from './nominatimNearby';
+import { DEFAULT_NOMINATIM_REQUESTS, KEYWORDS, nominatimNearby, placeFromHit, popularityFromImportance, searchUrl, viewbox, type NominatimHit } from './nominatimNearby';
 import { geoSearchUrl, parseGeoSearch, wikipediaNearby } from './wikipediaNearby';
 
 const page = (title: string, description: string | undefined, qid: string | undefined, o: { thumb?: string; lat?: number; lng?: number } = {}) => ({
@@ -110,19 +110,20 @@ describe('Nominatim everyday places', () => {
   });
 
   it('bounded special-phrase URL', () => {
-    const u = searchUrl(KEYWORDS[0]!, { lat: 41, lng: 29 }, 5);
+    const box = viewbox({ lat: 41, lng: 29 }, 2);
+    const u = searchUrl(KEYWORDS[0]!, box);
     expect(u).toContain('q=restaurant');
     expect(u).toContain('bounded=1');
     expect(u).toContain('extratags=1');
     expect(u).toContain('limit=40');
-    // food keywords stay within 2 km
-    expect(u).toContain(`viewbox=${viewbox({ lat: 41, lng: 29 }, 2)}`);
-    expect(searchUrl(KEYWORDS.find((k) => k.q === 'museum')!, { lat: 41, lng: 29 }, 5)).toContain(`viewbox=${viewbox({ lat: 41, lng: 29 }, 5)}`);
+    expect(u).toContain(`viewbox=${box}`);
+    expect(u).not.toContain('exclude_place_ids');
+    expect(searchUrl(KEYWORDS[0]!, box, [5, 6])).toContain('exclude_place_ids=5,6');
     const [w, n, e, s] = viewbox({ lat: 0, lng: 0 }, 1.1132).split(',').map(Number);
     expect([w, n, e, s]).toEqual([-0.01, 0.01, 0.01, -0.01]);
   });
 
-  it('one request per keyword (<= 8), most valuable first, category filter, dedupe, partial failure, abort', async () => {
+  it('one request per keyword within the budget, most valuable first, category filter, dedupe, partial failure, abort', async () => {
     setGeocodeSpacing(0);
     const asked: string[] = [];
     const f = (async (url: string) => {
@@ -133,15 +134,14 @@ describe('Nominatim everyday places', () => {
       return new Response(JSON.stringify([hit({ name: `${q} one`, osm_id: i, category: q === 'museum' ? 'tourism' : q === 'park' ? 'leisure' : q === 'restaurant' ? 'amenity' : 'amenity', type: q === 'museum' ? 'museum' : q === 'park' ? 'park' : q === 'restaurant' ? 'restaurant' : 'cafe' }), hit({ name: 'Duplicate', osm_id: 99, type: 'cafe' })]), { status: 200 });
     }) as unknown as typeof fetch;
     const batches: string[] = [];
-    const r = await nominatimNearby({ fetch: f, cache: new MemoryCache() }, { lat: 41.01, lng: 28.98, radiusM: 5000, onBatch: (_i, k) => batches.push(k) });
-    expect(asked).toEqual(['restaurant', 'cafe', 'museum', 'park', 'bakery', 'market', 'mall', 'viewpoint']);
-    expect(asked.length).toBeLessThanOrEqual(MAX_NOMINATIM_REQUESTS);
-    expect(batches).toHaveLength(7); // bakery failed
+    const r = await nominatimNearby({ fetch: f, cache: new MemoryCache() }, { lat: 41.01, lng: 28.98, radiusM: 1500, onBatch: (_i, k) => batches.push(k) });
+    expect(asked).toEqual(KEYWORDS.slice(0, DEFAULT_NOMINATIM_REQUESTS).map((k) => k.q));
+    expect(asked.slice(0, 4)).toEqual(['restaurant', 'cafe', 'museum', 'park']);
     expect(r.failed).toBe(1);
     expect(r.items.filter((p) => p.name === 'Duplicate')).toHaveLength(1);
 
     asked.length = 0;
-    await nominatimNearby({ fetch: f, cache: new MemoryCache() }, { lat: 41.01, lng: 28.98, radiusM: 5000, categories: ['cafe'] });
+    await nominatimNearby({ fetch: f, cache: new MemoryCache() }, { lat: 41.01, lng: 28.98, radiusM: 1500, categories: ['cafe'] });
     expect(asked).toEqual(['cafe', 'bakery']);
 
     const dead = (async () => new Response('x', { status: 429 })) as unknown as typeof fetch;

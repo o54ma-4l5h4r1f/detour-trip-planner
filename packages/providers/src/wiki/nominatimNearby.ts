@@ -1,13 +1,21 @@
 /**
  * Everyday places that Wikipedia and Wikidata do not list (restaurants, cafés, bakeries, parks, markets ...) from
- * Nominatim's bounded "special phrase" search (`q=restaurant&viewbox=...&bounded=1`): one request per keyword, all
- * through the shared 1 request/second queue (geocode.ts `throttled`), most valuable keyword first, at most
- * `MAX_NOMINATIM_REQUESTS` per Discover query, stopping as soon as the caller aborts.
+ * Nominatim's bounded "special phrase" search (`q=restaurant&viewbox=...&bounded=1`), all through the shared
+ * 1 request/second queue (geocode.ts `throttled`).
+ *
+ * One request returns at most 40 hits, so a dense centre needs more:
+ *   - PAGING: the next page of a (keyword, area) is requested with `exclude_place_ids=<everything already seen>`;
+ *   - TILING: radii above 2 km split the area for the everyday keywords into 2x2 / 3x3 viewboxes so the dense
+ *     centre cannot hide the outskirts;
+ *   - BUDGET: at most `maxRequests` network requests per query (default 20, about 22 s at 1.1 s apart). Requests are
+ *     picked by value: keyword rank first (restaurant, cafe, museum, park ...), tiles centre-out, deeper pages
+ *     last, so the most useful answers arrive first and the list grows batch by batch (`onBatch`).
+ *   - POLITE: HTTP 429 or three failures in a row end the query; an abort ends it immediately.
  * Verified 2026-12: returns class/type, name and often `extratags` (opening_hours, website, wikidata, wikimedia_commons).
  * Importance is ~0 for ordinary shops and cafés and 0.4-0.6 for landmarks, so popularity is only a mild signal here.
  */
 import { mapsUrlFor, haversineM, type Category, type LatLng } from '@detour/shared';
-import { cached, fnv1a, coordKey, HOUR, ProviderError, type KeyValueCache } from '../core';
+import { cached, fnv1a, HOUR, ProviderError, type KeyValueCache } from '../core';
 import { throttled } from '../geocode';
 import { parseOpeningHours } from '../osm/openingHours';
 import { commonsFileUrl, commonsFromTags, commonsPageUrl } from '../osm/photos';
@@ -15,33 +23,53 @@ import { isIndoor, tagsToCategory, typicalVisitMinutes, type Tags } from '../osm
 import type { PlaceDetails } from '../places/types';
 
 export const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search';
-export const MAX_NOMINATIM_REQUESTS = 8;
+/** Default network requests per Discover query (1.1 s apart: about 22 s). */
+export const DEFAULT_NOMINATIM_REQUESTS = 20;
+/** Kept for callers of the old constant: it is now the default budget. */
+export const MAX_NOMINATIM_REQUESTS = DEFAULT_NOMINATIM_REQUESTS;
+/** Pages per (keyword, area): 3 x 40 = 120 hits at most. */
+export const MAX_PAGES = 3;
 const TTL = 6 * HOUR;
 /** Nominatim returns 40 at most per request; a dense city has far more restaurants than that. */
 const LIMIT = 40;
-/** Food and drink keywords only search this close to the centre (the 40 hits would be a random sample of a huge area). */
-const NEAR_FOOD_KM = 2;
+/** Above this half-width (km) the everyday keywords search several tiles instead of one big box. */
+export const TILE_ABOVE_KM = 2;
+const MAX_EXCLUDE = 160;
 
 export interface Keyword {
   q: string;
   /** Categories this keyword can deliver (a Discover query asking for others skips it). */
   cats: readonly Category[];
-  /** Cap on the half-width of the search box, km. */
-  maxKm?: number;
+  /** Dense everyday keyword: searched per tile when the radius is above `TILE_ABOVE_KM`. */
+  tile?: boolean;
 }
 /** Most valuable first. */
 export const KEYWORDS: readonly Keyword[] = [
-  { q: 'restaurant', cats: ['food'], maxKm: NEAR_FOOD_KM },
-  { q: 'cafe', cats: ['cafe'], maxKm: NEAR_FOOD_KM },
+  { q: 'restaurant', cats: ['food'], tile: true },
+  { q: 'cafe', cats: ['cafe'], tile: true },
   { q: 'museum', cats: ['culture'] },
   { q: 'park', cats: ['nature'] },
-  { q: 'bakery', cats: ['cafe'], maxKm: NEAR_FOOD_KM },
+  { q: 'supermarket', cats: ['shopping'], tile: true },
+  { q: 'bakery', cats: ['cafe'], tile: true },
+  { q: 'bar', cats: ['food'], tile: true },
   { q: 'market', cats: ['shopping'] },
-  { q: 'mall', cats: ['shopping'] },
+  { q: 'fast food', cats: ['food'], tile: true },
+  { q: 'attraction', cats: ['culture'] },
   { q: 'viewpoint', cats: ['viewpoint'] },
+  { q: 'mall', cats: ['shopping'] },
+  { q: 'gallery', cats: ['culture'] },
+  { q: 'theatre', cats: ['culture'] },
+  { q: 'garden', cats: ['nature'] },
+  { q: 'beach', cats: ['water'] },
+  { q: 'bookshop', cats: ['shopping'], tile: true },
+  { q: 'pub', cats: ['food'], tile: true },
+  { q: 'cinema', cats: ['culture', 'activity'] },
+  { q: 'zoo', cats: ['activity'] },
+  { q: 'spa', cats: ['activity'] },
 ];
 
 export interface NominatimHit {
+  place_id?: number;
   osm_type?: string;
   osm_id?: number;
   lat?: string;
@@ -76,6 +104,8 @@ export function placeFromHit(h: NominatimHit, width = 800): PlaceDetails | null 
   if (!name || !Number.isFinite(lat) || !Number.isFinite(lng) || !cls || !h.type) return null;
   const x = h.extratags ?? {};
   const tags: Tags = { ...x, [cls]: h.type };
+  // spas are not in the OSM category table; they are an activity here
+  if (cls === 'leisure' && h.type === 'spa') tags.sport = 'spa';
   const category = tagsToCategory(tags);
   if (category === 'other') return null;
   const coords = { lat, lng };
@@ -122,11 +152,39 @@ export function viewbox(c: LatLng, halfKm: number): string {
   return `${f(c.lng - dLng)},${f(c.lat + dLat)},${f(c.lng + dLng)},${f(c.lat - dLat)}`;
 }
 
-export function searchUrl(k: Keyword, c: LatLng, radiusKm: number): string {
-  const km = Math.min(radiusKm, k.maxKm ?? radiusKm);
+
+export interface Tile {
+  centre: LatLng;
+  /** Half-width of the square viewbox, km. */
+  halfKm: number;
+}
+
+const offsetKm = (c: LatLng, eastKm: number, northKm: number): LatLng => ({
+  lat: c.lat + northKm / 111.32,
+  lng: c.lng + eastKm / (111.32 * Math.max(0.05, Math.cos((c.lat * Math.PI) / 180))),
+});
+
+/**
+ * Viewboxes covering the search circle, centre first. Up to `TILE_ABOVE_KM`: one box. Above: 2x2 (to 6 km) or 3x3
+ * (beyond), each half-width `radius / n`, so no tile spans more than a district and the 40-hit cap bites per tile.
+ */
+export function tilesFor(centre: LatLng, radiusKm: number): Tile[] {
+  if (radiusKm <= TILE_ABOVE_KM) return [{ centre, halfKm: radiusKm }];
+  const n = radiusKm <= 6 ? 2 : 3;
+  const half = radiusKm / n;
+  const idx = n === 2 ? [-0.5, 0.5] : [-1, 0, 1];
+  const step = n === 2 ? radiusKm : 2 * half;
+  const tiles: Tile[] = [];
+  for (const dy of idx) for (const dx of idx) tiles.push({ centre: offsetKm(centre, dx * step, dy * step), halfKm: half });
+  const d = (t: Tile): number => Math.hypot(t.centre.lat - centre.lat, (t.centre.lng - centre.lng) * Math.cos((centre.lat * Math.PI) / 180));
+  return tiles.sort((a, b) => d(a) - d(b));
+}
+
+export function searchUrl(k: Keyword, box: string, exclude: readonly number[] = []): string {
   return (
     `${NOMINATIM_SEARCH}?format=jsonv2&bounded=1&limit=${LIMIT}&extratags=1&namedetails=1&addressdetails=1&accept-language=en` +
-    `&q=${encodeURIComponent(k.q)}&viewbox=${viewbox(c, km)}`
+    `&q=${encodeURIComponent(k.q)}&viewbox=${box}` +
+    (exclude.length > 0 ? `&exclude_place_ids=${exclude.slice(-MAX_EXCLUDE).join(',')}` : '')
   );
 }
 
@@ -141,38 +199,56 @@ export interface NominatimNearbyOptions {
   lat: number;
   lng: number;
   radiusM: number;
-  /** Only keywords that can deliver one of these (default: all). */
+  /** Only keywords that can deliver one of these (default: all), the first-listed categories first. */
   categories?: readonly Category[] | undefined;
   signal?: AbortSignal | undefined;
-  /** Called after every keyword. */
+  /** Called after every request that delivered new places. */
   onBatch?: ((items: PlaceDetails[], keyword: string) => void) | undefined;
   width?: number | undefined;
+  /** Network requests (cache hits are free) for the whole query. Default `DEFAULT_NOMINATIM_REQUESTS`. */
+  maxRequests?: number | undefined;
+  /** Stop starting requests this many ms after the call began (the caller's wall clock minus a safety margin). */
+  deadlineMs?: number | undefined;
+  /** Pages per keyword and tile. Default `MAX_PAGES`. */
+  maxPages?: number | undefined;
   /** Test hook. */
   keywords?: readonly Keyword[] | undefined;
 }
 
 export interface NominatimResult {
   items: PlaceDetails[];
-  /** Requests that were wanted / that failed (a failure does not stop the others). */
+  /** Requests that were wanted (network + cache) / that failed (a failure does not stop the others). */
   asked: number;
   failed: number;
+  /** Requests that really went to the server. */
+  requests: number;
+  /** The server said 429: the query stopped early. */
+  rateLimited: boolean;
+  /** The deadline ended the query before the budget or the keywords did. */
+  deadlineHit: boolean;
 }
 
-async function searchOnce(deps: NominatimDeps, k: Keyword, c: LatLng, radiusKm: number, signal?: AbortSignal): Promise<NominatimHit[]> {
-  const url = searchUrl(k, c, radiusKm);
-  const key = `wiki:nom:v1:${k.q}:${coordKey(c.lat, 3)},${coordKey(c.lng, 3)}:${Math.min(radiusKm, k.maxKm ?? radiusKm).toFixed(1)}`;
+async function searchOnce(
+  deps: NominatimDeps,
+  url: string,
+  key: string,
+  signal: AbortSignal | undefined,
+  onNetwork: () => void,
+): Promise<NominatimHit[]> {
   return cached(deps.cache, key, TTL, () =>
     throttled(async () => {
       if (signal?.aborted) throw new ProviderError(499, 'aborted', 'Request aborted');
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (deps.userAgent) headers['User-Agent'] = deps.userAgent;
       let res: Response;
+      onNetwork();
       try {
         res = await deps.fetch(url, { headers, ...(signal ? { signal } : {}) });
       } catch {
         if (signal?.aborted) throw new ProviderError(499, 'aborted', 'Request aborted');
         throw new ProviderError(502, 'upstream_error', 'Nominatim is unreachable');
       }
+      if (res.status === 429) throw new ProviderError(429, 'rate_limited', 'Nominatim asked us to slow down');
       if (!res.ok) throw new ProviderError(502, 'upstream_error', `Nominatim returned HTTP ${res.status}`);
       let j: unknown;
       try {
@@ -186,18 +262,69 @@ async function searchOnce(deps: NominatimDeps, k: Keyword, c: LatLng, radiusKm: 
   );
 }
 
+interface Area {
+  k: Keyword;
+  kRank: number;
+  tile: Tile;
+  tIdx: number;
+  box: string;
+  nextPage: number;
+  exclude: number[];
+}
+
 export async function nominatimNearby(deps: NominatimDeps, o: NominatimNearbyOptions): Promise<NominatimResult> {
   const centre = { lat: o.lat, lng: o.lng };
   const want = o.categories && o.categories.length > 0 ? new Set<Category>(o.categories) : null;
-  const keywords = (o.keywords ?? KEYWORDS).filter((k) => !want || k.cats.some((c) => want.has(c))).slice(0, MAX_NOMINATIM_REQUESTS);
+  const catRank = (k: Keyword): number => (o.categories && o.categories.length > 0 ? Math.min(...k.cats.map((c) => { const i = o.categories!.indexOf(c); return i < 0 ? 99 : i; })) : 0);
+  // value order of the table, nudged by the order in which the caller listed the categories
+  const keywords = (o.keywords ?? KEYWORDS)
+    .filter((k) => !want || k.cats.some((c) => want.has(c)))
+    .map((k, i) => ({ k, key: i + 2 * catRank(k) }))
+    .sort((a, b) => a.key - b.key)
+    .map((x) => x.k);
   const radiusKm = Math.min(10, o.radiusM / 1000);
+  const tiles = tilesFor(centre, radiusKm);
+  const maxRequests = Math.max(1, Math.round(o.maxRequests ?? DEFAULT_NOMINATIM_REQUESTS));
+  const maxPages = Math.max(1, Math.round(o.maxPages ?? MAX_PAGES));
+
+  const areas: Area[] = [];
+  keywords.forEach((k, kRank) => {
+    const own = k.tile ? tiles : [{ centre, halfKm: radiusKm }];
+    own.forEach((tile, tIdx) => areas.push({ k, kRank, tile, tIdx, box: viewbox(tile.centre, tile.halfKm), nextPage: 0, exclude: [] }));
+  });
+  /** Lower = more valuable: keyword rank, then deeper pages (+2.5 each), then tiles further from the centre. */
+  const cost = (a: Area): number => a.kRank + 2.5 * a.nextPage + 0.5 * a.tIdx;
+  const eligible = new Set(areas);
+
   const seen = new Set<string>();
   const items: PlaceDetails[] = [];
   let failed = 0;
-  for (const k of keywords) {
+  let asked = 0;
+  let requests = 0;
+  let streak = 0;
+  let rateLimited = false;
+  let deadlineHit = false;
+  const t0 = Date.now();
+
+  while (requests < maxRequests && eligible.size > 0 && !rateLimited && streak < 3) {
     if (o.signal?.aborted) throw new ProviderError(499, 'aborted', 'Request aborted');
+    if (o.deadlineMs !== undefined && Date.now() - t0 > o.deadlineMs) {
+      deadlineHit = true;
+      break;
+    }
+    let next: Area | undefined;
+    for (const a of eligible) if (!next || cost(a) < cost(next)) next = a;
+    if (!next) break;
+    const a = next;
+    asked++;
     try {
-      const hits = await searchOnce(deps, k, centre, radiusKm, o.signal);
+      const url = searchUrl(a.k, a.box, a.exclude);
+      const key = `wiki:nom:v2:${a.k.q}:${a.box}:${a.nextPage}:${fnv1a(a.exclude.join(',')).toString(16)}`;
+      const hits = await searchOnce(deps, url, key, o.signal, () => requests++);
+      streak = 0;
+      for (const h of hits) if (typeof h.place_id === 'number') a.exclude.push(h.place_id);
+      a.nextPage++;
+      if (hits.length < LIMIT || a.nextPage >= maxPages) eligible.delete(a);
       const batch: PlaceDetails[] = [];
       for (const h of hits) {
         const p = placeFromHit(h, o.width ?? 800);
@@ -207,12 +334,15 @@ export async function nominatimNearby(deps: NominatimDeps, o: NominatimNearbyOpt
         batch.push(p);
       }
       items.push(...batch);
-      o.onBatch?.(batch, k.q);
+      if (batch.length > 0 || a.nextPage === 1) o.onBatch?.(batch, a.k.q);
     } catch (e) {
       if (o.signal?.aborted) throw e;
       failed++;
+      streak++;
+      eligible.delete(a); // do not hammer the same area
+      if (e instanceof ProviderError && e.status === 429) rateLimited = true;
     }
   }
-  if (keywords.length > 0 && failed === keywords.length) throw new ProviderError(502, 'upstream_error', 'Nominatim is unavailable');
-  return { items, asked: keywords.length, failed };
+  if (asked > 0 && failed === asked) throw new ProviderError(502, 'upstream_error', 'Nominatim is unavailable');
+  return { items, asked, failed, requests, rateLimited, deadlineHit };
 }

@@ -2,7 +2,9 @@
 import { haversineM, type LatLng } from '@detour/shared';
 import { tagsToCategory, type Tags } from './tags';
 
-const EXTRA_FOLD: Record<string, string> = { 'ı': 'i', 'ß': 'ss', 'ł': 'l', 'đ': 'd', 'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'ð': 'd', 'þ': 'th' };
+const EXTRA_FOLD: Record<string, string> = { 'ı': 'i', 'ß': 'ss', 'ł': 'l', 'đ': 'd', 'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'ð': 'd', 'þ': 'th',
+  // Arabic: alef variants, alef maqsura, ta marbuta, tatweel (kashida) are spelling variants of the same word
+  'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ٱ': 'ا', 'ى': 'ي', 'ة': 'ه', 'ـ': '' };
 
 /** Words that carry no identity ("Hotel X" == "X"). */
 const STOP = new Set([
@@ -19,7 +21,7 @@ const GENERIC = new Set([
 
 export function foldText(s: string): string {
   let out = s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
-  out = out.replace(/[ıßłđøæœðþ]/g, (c) => EXTRA_FOLD[c] ?? c);
+  out = out.replace(/[ıßłđøæœðþأإآٱىةـ]/g, (c) => EXTRA_FOLD[c] ?? c);
   return out
     .replace(/&/g, ' and ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
