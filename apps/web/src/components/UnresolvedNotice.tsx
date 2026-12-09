@@ -8,6 +8,11 @@ export function UnresolvedNotice() {
   const found = useStore((s) => s.places.filter((p) => p.coordsSource === 'lookup' && p.source !== 'discover').length);
   const [open, setOpen] = useState(false);
   const canLook = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
+  // asking to find a place by name is itself the answer to the notice (the button says what it sends)
+  const ask = (ids?: string[]): void => {
+    if (!useStore.getState().lookups.ack) useStore.getState().answerLookupsNotice(false);
+    getEnricher().requestResolve(ids);
+  };
   if (!unresolved.length && !found) return null;
   return (
     <div className="note">
@@ -26,7 +31,7 @@ export function UnresolvedNotice() {
             className="link"
             disabled={!canLook}
             title={canLook ? 'Sends these names to OpenStreetMap (Nominatim) to find a position' : 'Online lookups are off (Trip menu)'}
-            onClick={() => getEnricher().requestResolve()}
+            onClick={() => ask()}
           >
             Find these on the map
           </button>{' '}
@@ -42,7 +47,7 @@ export function UnresolvedNotice() {
           {unresolved.map((p) => (
             <li key={p.id}>
               <span>{p.name}</span>
-              <button type="button" className="link" disabled={!canLook} onClick={() => getEnricher().requestResolve([p.id])}>
+              <button type="button" className="link" disabled={!canLook} onClick={() => ask([p.id])}>
                 Find on map
               </button>
               {safeHttpUrl(p.mapsUrl) && (

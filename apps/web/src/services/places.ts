@@ -1,5 +1,6 @@
 import { CompositePlacesProvider, type PlaceDetails, type PlacesProvider } from '@detour/providers';
 import { SessionCache } from '../engine/sessionCache';
+import { lookupsAllowed } from './lookupGate';
 
 let provider: PlacesProvider | null = null;
 
@@ -87,7 +88,9 @@ export const seedOfCandidate = (d: PlaceDetails): PhotoSeed => ({
  * the provider's lazy Wikimedia lookup. `byDetails` asks the provider for the place by name and coordinates
  * (saved places do not carry wikidata ids). Never rejects; never invents an image.
  */
-export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: boolean; byDetails?: boolean } = {}): Promise<PhotoInfo[]> {
+export function resolvePhotos(seed: PhotoSeed, width: number, opts: { all?: boolean; byDetails?: boolean; saved?: boolean } = {}): Promise<PhotoInfo[]> {
+  // a SAVED place's photos are a lookup about it: only through the gate (Discover candidates are not)
+  if (opts.saved && !lookupsAllowed()) return Promise.resolve([]);
   const key = `${seed.id}|${width}|${opts.all ? 'all' : 'one'}|${opts.byDetails ? 'd' : ''}`;
   const hit = photoCache.get(key);
   if (hit) return hit;

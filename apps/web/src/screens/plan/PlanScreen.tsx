@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { DayDetail } from './DayDetail';
 import { PlanOverview } from './PlanOverview';
@@ -30,6 +30,48 @@ class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
+let dismissed = 0;
+
+/**
+ * Real road times re-planned the days by themselves: a short, non-blocking line (fades after a while, or dismiss it)
+ * and a polite announcement. Nothing here takes focus.
+ */
+function TravelNote({ withLine }: { withLine: boolean }) {
+  const n = useStore((s) => s.travelNote);
+  const [, bump] = useState(0);
+  const visible = withLine && n > dismissed;
+  useEffect(() => {
+    if (!visible) return undefined;
+    const id = setTimeout(() => {
+      dismissed = n;
+      bump((x) => x + 1);
+    }, 12_000);
+    return () => clearTimeout(id);
+  }, [visible, n]);
+  return (
+    <>
+      <div className="sr-only" role="status" aria-live="polite" data-testid="travel-live">
+        {n > 0 ? <span key={n}>Plan updated with real road times</span> : null}
+      </div>
+      {visible && (
+        <div className="note" data-testid="travel-note">
+          Plan updated with real road times.{' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              dismissed = n;
+              bump((x) => x + 1);
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function PlanScreen() {
   const view = useStore((s) => s.planView);
   const plan = useStore((s) => s.plan);
@@ -39,15 +81,19 @@ export function PlanScreen() {
 
   if (v === 'board') {
     return (
-      <Quiet>
-        <Suspense fallback={null}>
-          <BoardView />
-        </Suspense>
-      </Quiet>
+      <>
+        <TravelNote withLine={false} />
+        <Quiet>
+          <Suspense fallback={null}>
+            <BoardView />
+          </Suspense>
+        </Quiet>
+      </>
     );
   }
   return (
     <div id="panel">
+      <TravelNote withLine />
       <PlanProvider>
         {!plan ? (
           <section className="card" aria-label="Plan">

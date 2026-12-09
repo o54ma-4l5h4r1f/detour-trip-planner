@@ -38,6 +38,8 @@ export interface TripUi {
   travelPartial: boolean;
   /** Polite live-region text for stay moves. */
   announce: string;
+  /** Bumped when real road times re-planned the days by themselves (0 = none yet): drives the announcement and the plan note. */
+  travelNote: number;
 }
 
 export interface TripActions {
@@ -94,6 +96,7 @@ export const emptyTrip = (): TripFields & TripUi => ({
   travelReal: false,
   travelPartial: false,
   announce: '',
+  travelNote: 0,
 });
 
 type TripMembers = Partial<Pick<TripFields, 'assignments' | 'leftover'>>;
@@ -223,10 +226,64 @@ function startRefine(set: SetFn, get: GetFn, force = false): void {
   abortRefine = getEngine().refineTravel(ts, () => {
     const cur = get();
     if (!cur.stays.length) return;
-    if (cur.manualEdits || cur.step !== 'setup') reschedule(set, get);
-    else runReplan(set, get, {});
+    if (cur.manualEdits) reschedule(set, get); // the user's own order: time it again, never reorder (late is flagged)
+    else onBetterTravel(set, get);
     set(travelFlags(get().plan));
   }, () => legsOfPlan(get().plan));
+}
+
+/** Largest change (seconds) of any leg between two plans of the same shape; Infinity when the shape differs. */
+function legShift(a: PlanResult | null, b: PlanResult | null): number {
+  if (!a || !b) return Infinity;
+  const la = a.days.flatMap((d) => [...d.stops.map((s) => s.legIn), d.legBack]);
+  const lb = b.days.flatMap((d) => [...d.stops.map((s) => s.legIn), d.legBack]);
+  if (la.length !== lb.length) return Infinity;
+  let m = 0;
+  for (let i = 0; i < la.length; i++) {
+    if (la[i]!.fromId !== lb[i]!.fromId || la[i]!.toId !== lb[i]!.toId) return Infinity;
+    m = Math.max(m, Math.abs(la[i]!.durationSec - lb[i]!.durationSec));
+  }
+  return m;
+}
+
+/**
+ * Better travel times arrived and the user has not edited the plan: when timing the same order with them would leave an
+ * unlocked day late, re-plan (on whatever step the user is on) so an automatically planned day is never late because of
+ * the estimates it was built on. At most once per data batch, and only when some leg of the plan moved by more than a
+ * minute; otherwise the order is kept and only re-timed (no reshuffling for its own sake). Locked days are kept verbatim.
+ */
+function onBetterTravel(set: SetFn, get: GetFn): void {
+  const before = get();
+  const timed = getEngine().reschedule(tripStateOf(before), before.assignments, before.leftover);
+  const late = timed.days.some((d) => d.lateMin > 0 && !d.locked);
+  if (!late || legShift(before.plan, timed) <= 60) return reschedule(set, get);
+  const focus = rememberFocus();
+  const order = JSON.stringify(before.assignments.map((a) => a.placeIds)) + JSON.stringify(before.leftover);
+  runReplan(set, get, {});
+  const now = get();
+  if (JSON.stringify(now.assignments.map((a) => a.placeIds)) + JSON.stringify(now.leftover) !== order) {
+    set({ travelNote: now.travelNote + 1, announce: 'Plan updated with real road times' });
+    restoreFocus(focus);
+  }
+}
+
+/** The plan control that has focus (a place's control), so it can be given back after a re-plan reordered the rows. */
+function rememberFocus(): { pid: string; ctl: string | null } | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.activeElement as HTMLElement | null;
+  const row = el?.closest?.<HTMLElement>('[data-pid]');
+  return row?.dataset.pid ? { pid: row.dataset.pid, ctl: el?.dataset.ctl ?? null } : null;
+}
+function restoreFocus(f: { pid: string; ctl: string | null } | null): void {
+  if (!f || typeof requestAnimationFrame === 'undefined') return;
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body && a.isConnected) return;
+      const row = `[data-pid="${CSS.escape(f.pid)}"]`;
+      (document.querySelector<HTMLElement>(f.ctl ? `${row} [data-ctl="${f.ctl}"]` : row) ?? document.querySelector<HTMLElement>(`${row} [data-ctl]`))?.focus();
+    }),
+  );
 }
 
 // ───────── planning ─────────

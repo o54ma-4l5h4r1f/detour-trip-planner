@@ -17,6 +17,9 @@ async function open(page: Page): Promise<void> {
   await page.goto('./');
   await page.locator('#file').setInputFiles(takeout());
   await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+  // lookups wait for the user's OK on the one-time notice
+  await page.getByTestId('lookups-notice').getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('lookups-notice')).toHaveCount(0);
 }
 
 test('lookups run in the background: progress, real types, located-by-name popup, manual type kept, reload resumes', async ({ page }) => {
@@ -108,9 +111,6 @@ test('a manually edited plan keeps its order when hours arrive, but shows the ne
   m.hold();
   await open(page);
   await turkey(page).click();
-  // lookups run for places in scope once the one-time privacy notice is answered; leaving Explore unanswered pauses them
-  await page.getByTestId('lookups-notice').getByRole('button', { name: 'OK' }).click();
-  await expect(page.getByTestId('lookups-notice')).toHaveCount(0);
   await page.locator('.steps button', { hasText: 'Trip setup' }).click();
   await expect(page.locator('#panel h1')).toHaveText('Shape the trip');
   await page.locator('.steps button', { hasText: 'Plan' }).click();
@@ -177,6 +177,7 @@ test('REAL network on the private fixture (no mocks, 120 s budget)', async ({ pa
   await page.goto('./');
   await page.locator('#file').setInputFiles(FIXTURE);
   await expect(page.locator('#panel .card')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('lookups-notice').getByRole('button', { name: 'OK' }).click();
   await turkey(page).click();
   const tSel = Date.now();
   const timeline: Array<[number, string]> = [];

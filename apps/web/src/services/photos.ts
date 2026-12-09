@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { PlacesProvider } from '@detour/providers';
 import type { Place } from '@detour/shared';
 import { getPlaces } from './places';
+import { lookupsAllowed, onLookupsClosed } from './lookupGate';
+import { batchSettled } from './photoBatch';
 
 export interface PlacePhoto {
   /** Directly loadable image URL. */
@@ -34,6 +36,13 @@ export interface PhotoServiceOptions {
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
   /** Provider lookups in flight at once. */
   concurrency?: number;
+  /** The lookup gate: no provider request while this is false. Default: the app's gate (lookupsAllowed). */
+  allowed?: () => boolean;
+  /**
+   * The enricher's batched lookup for this place is pending (resolves with the place as it is afterwards, undefined
+   * when lookups were switched off meanwhile); null when no batch is pending. Per-card queries wait for it.
+   */
+  batch?: (place: Place) => Promise<Place | undefined> | null;
 }
 
 /**
@@ -46,6 +55,7 @@ export class PhotoService {
   private queue: Array<() => void> = [];
   private running = 0;
   private loaded = false;
+  private epoch = 0;
   /** Provider lookups started (diagnostics / tests). */
   lookups = 0;
   /** Highest number of lookups that ran at the same time (tests). */
@@ -57,7 +67,20 @@ export class PhotoService {
     return Math.max(1, this.opts.concurrency ?? 4);
   }
 
+  private get allowed(): boolean {
+    return (this.opts.allowed ?? lookupsAllowed)();
+  }
+
+  /** Lookups were switched off: queued work is dropped, nothing new starts (what was fetched stays cached). */
+  halt(): void {
+    this.epoch++;
+    const q = this.queue;
+    this.queue = [];
+    for (const run of q) run();
+  }
+
   reset(): void {
+    this.epoch++;
     this.mem.clear();
     this.inflight.clear();
     this.queue = [];
@@ -101,15 +124,18 @@ export class PhotoService {
   /** Cached result: undefined = not looked up yet, null = looked up, no photo. */
   peekEntry(place: Place, width: number): Entry | undefined {
     this.load();
-    return this.mem.get(this.key(place, width));
+    return this.ownPhoto(place, width) ?? this.mem.get(this.key(place, width));
   }
 
   /** Resolve the photo of a place (cached, de-duplicated, concurrency-limited). Never rejects. */
   request(place: Place, width: number): Promise<PlacePhoto | null> {
     this.load();
     const key = this.key(place, width);
+    const own = this.ownPhoto(place, width);
+    if (own) return Promise.resolve(own); // already on the place: no request, no queue
     const hit = this.mem.get(key);
     if (hit !== undefined) return Promise.resolve(hit);
+    if (!this.allowed) return Promise.resolve(null); // not cached: asked again once lookups are allowed
     let p = this.inflight.get(key);
     if (!p) {
       p = this.schedule(() => this.lookup(place, width)).then((r) => {
@@ -124,6 +150,19 @@ export class PhotoService {
       this.inflight.set(key, p as Promise<Entry>);
     }
     return p as Promise<Entry>;
+  }
+
+  /** A photo the place already carries (enrichment, Discover): no provider lookup. */
+  private ownPhoto(place: Place, width: number): PlacePhoto | null {
+    const ref = place.photos?.[0];
+    if (!ref) return null;
+    const prov = this.opts.provider();
+    try {
+      const u = prov.photoUrl?.(ref, width) ?? prov.photoDataUrl?.(ref, width) ?? null;
+      return u ? { url: u, ...(place.photoCredits?.[0] ? { credit: place.photoCredits[0] } : {}) } : null;
+    } catch {
+      return null;
+    }
   }
 
   private schedule<T>(job: () => Promise<T>): Promise<T> {
@@ -145,6 +184,7 @@ export class PhotoService {
 
   /** undefined = lookup failed (not cached), null = the place has no photo. */
   private async lookup(place: Place, width: number): Promise<Entry | undefined> {
+    const epoch = this.epoch;
     const prov = this.opts.provider();
     const url = (ref: string): string | null => {
       try {
@@ -154,9 +194,17 @@ export class PhotoService {
       }
     };
     try {
+      // the enricher's batch for this place is pending: wait for it instead of asking per card
+      const waiting = this.opts.batch?.(place);
+      if (waiting) {
+        const fresh = await waiting;
+        if (!fresh) return undefined;
+        place = fresh;
+      }
+      if (!this.allowed || epoch !== this.epoch) return undefined;
       let ref = place.photos?.[0];
-      let credit: string | undefined;
-      if (!ref) {
+      let credit: string | undefined = place.photoCredits?.[0];
+      if (!ref && !waiting) {
         const d = await prov.details({
           ...(place.cid ? { cid: place.cid } : {}),
           ...(place.ftid ? { ftid: place.ftid } : {}),
@@ -164,6 +212,7 @@ export class PhotoService {
           name: place.name,
           ...(place.coords ? { lat: place.coords.lat, lng: place.coords.lng } : {}),
         });
+        if (!this.allowed || epoch !== this.epoch) return undefined;
         ref = d?.photos?.[0];
         credit = d?.photoCredits?.[0];
       }
@@ -178,6 +227,7 @@ export class PhotoService {
 
 export const photoService = new PhotoService({
   provider: getPlacesProvider,
+  batch: (p) => batchSettled(p),
   storage: typeof sessionStorage === 'undefined' ? null : sessionStorage,
 });
 
@@ -198,3 +248,5 @@ export function usePlacePhoto(place: Place, width: number, enabled = true): Plac
   }, [place.id, place.photos?.[0], width, enabled]);
   return cached ?? null;
 }
+
+onLookupsClosed(() => photoService.halt());

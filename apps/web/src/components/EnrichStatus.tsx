@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { useStore } from '../state/store';
 import { progressOf, type Progress, type RuntimeStatus } from '../services/enrich';
 import { getEnricher } from '../services/enrichRuntime';
+import { lookupsWaiting } from '../services/lookupGate';
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -51,6 +52,15 @@ export function EnrichStatus() {
   const countries = useStore((s) => s.countries);
   const cities = useStore((s) => s.cities);
   const p = useMemo(() => progressOf({ places, unresolved, enrich, countries, cities }), [places, unresolved, enrich, countries, cities]);
+  const waiting = useStore((s) => lookupsWaiting(s.lookups));
+  if (waiting && p.scope > 0)
+    return (
+      <div className="enrich" data-testid="enrich-status" data-working="false">
+        <div className="enrich-row">
+          <span className="mute">Place lookups are waiting for your OK above</span>
+        </div>
+      </div>
+    );
   const line = statusLine(p, rt);
   if (!line) return null;
   const pct = line.total > 0 ? Math.min(100, Math.round((line.done / line.total) * 100)) : 0;

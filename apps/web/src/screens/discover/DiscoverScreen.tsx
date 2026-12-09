@@ -6,6 +6,7 @@ import { sheetFromCandidate, sheetFromSaved, priceLabel, wikipediaUrl } from '..
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { DiscoverLayer } from '../../map/discoverLayer';
 import { onMap } from '../../map/mapRegistry';
+import { lookupsAllowedFor } from '../../services/lookupGate';
 import { getPlaces, resolvePhotos, seedOfCandidate } from '../../services/places';
 import { selectScope } from '../../state/selectors';
 import { useStore } from '../../state/store';
@@ -38,18 +39,20 @@ function Thumb({ row }: { row: Row }) {
   const seen = useSeen(ref);
   const [url, setUrl] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
+  // a saved place shown in Discover is a saved-place lookup: gated
+  const blocked = useStore((s) => !!row.saved && !lookupsAllowedFor(s.lookups));
   useEffect(() => {
-    if (!seen) return;
+    if (!seen || blocked) return;
     let live = true;
-    void resolvePhotos(seedOfCandidate(row.d), 120).then((p) => live && setUrl(p[0]?.url ?? null));
+    void resolvePhotos(seedOfCandidate(row.d), 120, { saved: !!row.saved }).then((p) => live && setUrl(p[0]?.url ?? null));
     return () => {
       live = false;
     };
-  }, [seen, row.id]);
+  }, [seen, row.id, blocked]);
   return (
     <div className="ph th" ref={ref} data-photo={url && !bad ? 'yes' : 'no'}>
       <CategoryIcon category={row.d.category} size={20} />
-      {safeHttpUrl(url) && !bad && <img src={safeHttpUrl(url)} alt="" loading="lazy" draggable={false} onError={() => setBad(true)} />}
+      {!blocked && safeHttpUrl(url) && !bad && <img src={safeHttpUrl(url)} alt="" loading="lazy" draggable={false} onError={() => setBad(true)} />}
     </div>
   );
 }

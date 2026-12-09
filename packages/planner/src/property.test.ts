@@ -162,3 +162,21 @@ describe('benchmark', () => {
     checkInvariants(input, r!);
   });
 });
+
+describe('mixed real/estimated travel matrices (plans made on estimates, re-planned on better times)', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('seed %i: re-plan with `previous` never leaves an unlocked day late', (seed) => {
+    const input = randomInput(seed, 24 + seed * 3, 2 + (seed % 3));
+    const first = plan(input);
+    const rnd = lcg(seed * 977);
+    const n = input.travel.ids.length;
+    // some cells become "real" (slower, 1.3-2x), the rest stay estimates
+    const slow = (m: number[][]): number[][] => m.map((row, i) => row.map((v, j) => (i !== j && rnd() < 0.5 ? v * (1.3 + rnd() * 0.7) : v)));
+    const travel = { ...input.travel, walkSec: slow(input.travel.walkSec), driveSec: slow(input.travel.driveSec) };
+    expect(n).toBeGreaterThan(0);
+    const second = plan({ ...input, travel, previous: first.assignments });
+    checkInvariants({ ...input, travel }, second);
+    // twice: the next batch of real cells
+    const third = plan({ ...input, travel: { ...travel, walkSec: slow(travel.walkSec), driveSec: slow(travel.driveSec) }, previous: second.assignments });
+    for (const d of third.days) expect(d.lateMin).toBe(0);
+  });
+});

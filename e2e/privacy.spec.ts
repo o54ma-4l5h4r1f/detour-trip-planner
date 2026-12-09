@@ -150,6 +150,75 @@ test.describe('privacy: what is sent', () => {
     expect(seen.lookups.join('\n')).not.toContain(OFFSCOPE);
   });
 
+  const toBoard = async (page: Page): Promise<void> => {
+    await page.locator('.steps button', { hasText: 'Trip setup' }).click();
+    await expect(page.locator('#panel h1')).toHaveText('Shape the trip');
+    await page.locator('.steps button', { hasText: 'Plan' }).click();
+    await expect(page.getByTestId('plan-day').first()).toBeVisible();
+    await page.getByTestId('plan-day').first().click().catch(() => undefined);
+    await page.getByRole('button', { name: /^Board/ }).click();
+    await expect(page.getByTestId('board-col').first()).toBeVisible();
+  };
+  const lookupHosts = (s: Seen): string[] => [...s.hosts].filter((h) => LOOKUP_HOSTS.test(h));
+
+  test('notice unanswered: no lookup of any kind through Setup, Plan, Day and Board; OK starts them for the selected scope only', async ({ page }) => {
+    const seen = await record(page);
+    await page.goto('./');
+    await page.locator('#file').setInputFiles(FILE);
+    await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+    await selectTurkey(page);
+    await expect(page.getByTestId('lookups-notice')).toBeVisible();
+    await expect(page.getByTestId('enrich-status')).toContainText('Place lookups are waiting for your OK above');
+    await page.waitForTimeout(6000);
+    await toBoard(page);
+    await page.waitForTimeout(6000);
+    expect(lookupHosts(seen)).toEqual([]);
+    expect(seen.lookups).toEqual([]);
+    await expect(page.locator('.ict.ph[data-photo="yes"]')).toHaveCount(0);
+
+    // OK (on Explore): lookups begin, only for the selected scope
+    await page.locator('.steps button', { hasText: 'Explore' }).click();
+    await page.getByTestId('lookups-notice').getByRole('button', { name: 'OK' }).click();
+    await expect.poll(() => seen.lookups.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(3000);
+    const all = seen.lookups.join('\n');
+    expect(all).not.toMatch(/37\.9[78]|23\.7[34]/);
+    for (const n of [OFFSCOPE, 'Offscope', OFFSCOPE_NAME_ONLY, ONSCOPE_NAME_ONLY]) expect(all).not.toContain(n);
+  });
+
+  test('turning the switch off on the Board stops further lookups; thumbnails show placeholders', async ({ page }) => {
+    const seen = await record(page);
+    await page.goto('./');
+    await page.locator('#file').setInputFiles(FILE);
+    await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+    await selectTurkey(page);
+    await page.getByTestId('lookups-notice').getByRole('button', { name: 'OK' }).click();
+    await expect.poll(() => seen.lookups.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await toBoard(page);
+    await page.getByRole('button', { name: /^Trip/ }).click();
+    await page.getByRole('switch', { name: 'Look up place details online' }).click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    const n = seen.lookups.length;
+    await page.waitForTimeout(6000);
+    expect(seen.lookups.length).toBe(n);
+    await expect(page.locator('.ict.ph[data-photo="yes"]')).toHaveCount(0);
+    expect(await page.locator('.ict.ph').count()).toBeGreaterThan(0);
+  });
+
+  test('?enrich=off: Board thumbnails are placeholders and nothing is requested', async ({ page }) => {
+    const seen = await record(page);
+    await page.goto('./?enrich=off');
+    await page.locator('#file').setInputFiles(FILE);
+    await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+    await selectTurkey(page);
+    await toBoard(page);
+    await page.waitForTimeout(5000);
+    expect(lookupHosts(seen)).toEqual([]);
+    await expect(page.locator('.ict.ph[data-photo="yes"]')).toHaveCount(0);
+    expect(await page.locator('.ict.ph').count()).toBeGreaterThan(0);
+  });
+
   test('Discover discloses what it sends', async ({ page }) => {
     await record(page);
     await page.goto('./?enrich=off');

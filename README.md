@@ -24,7 +24,7 @@ Live: https://o54ma-4l5h4r1f.github.io/detour-trip-planner/
 
 Every host also sees your IP address. Overpass mirrors: Detour used to list `maps.mail.ru` as a fourth mirror. It was **removed** so that coordinates of personal places are not sent to a server run by a Russian company; the three mirrors listed above remain.
 
-- **Turning lookups off.** Trip menu → **Look up place details online** (a switch; on by default, with a one-time notice in the Explore panel the first time). Open the app with `?enrich=off` to force it off for the session. When off, no request to Nominatim, Overpass, Wikidata, Wikipedia or Commons is made for your saved places, and saved places show no photos. Discover is an explicit action that searches around your stay, so it still contacts those services (and says so in its panel). Routes, weather, exchange rates and map tiles have no switch: they only receive coordinates, dates or a currency as listed above.
+- **Turning lookups off.** Trip menu → **Look up place details online** (a switch; on by default, but nothing is looked up until you answer the one-time notice in the Explore panel with **OK**; **Turn off** there disables lookups). Open the app with `?enrich=off` to force it off for the session. Until you answer the notice, and when off, no request to Nominatim, Overpass, Wikidata, Wikipedia or Commons is made for your saved places, and saved places show no photos. Discover is an explicit action that searches around your stay, so it still contacts those services (and says so in its panel). Routes, weather, exchange rates and map tiles have no switch: they only receive coordinates, dates or a currency as listed above.
 
 ## What is real and what is approximate
 

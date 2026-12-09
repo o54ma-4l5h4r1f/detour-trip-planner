@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PlacesCapabilities } from '@detour/providers';
 import { fmtDur } from '../../engine';
-import { useStore } from '../../state/store';
 import { dayColour } from '../../lib/constants';
 import { safeHttpUrl } from '../../lib/safeUrl';
+import { useLookupsAllowed } from '../../services/lookupGate';
 import { resolvePhotos, type PhotoInfo } from '../../services/places';
 import type { Fits } from '../../screens/discover/fits';
 import { legText, type LegInfo } from '../../screens/discover/legs';
@@ -35,7 +35,7 @@ function Gallery({ data }: { data: SheetData }) {
   const [active, setActive] = useState(0);
   const [failed, setFailed] = useState<Set<string>>(new Set());
   // a saved place's photos are a lookup too: not while lookups are off
-  const lookups = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
+  const lookups = useLookupsAllowed();
   const blocked = data.saved && !lookups;
   useEffect(() => {
     let live = true;
@@ -43,7 +43,7 @@ function Gallery({ data }: { data: SheetData }) {
     if (blocked) return undefined;
     setActive(0);
     setFailed(new Set());
-    void resolvePhotos(data.photo, 800, { all: true, byDetails: data.photoByDetails }).then((p) => live && setPhotos(p));
+    void resolvePhotos(data.photo, 800, { all: true, byDetails: data.photoByDetails, saved: data.saved }).then((p) => live && setPhotos(p));
     return () => {
       live = false;
     };

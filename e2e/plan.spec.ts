@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FIXTURE, QUIET } from './helpers';
+import { FIXTURE, QUIET, syntheticTakeout } from './helpers';
 
 const SHOTS = 'e2e/screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -205,4 +205,81 @@ test.describe('plan screen', () => {
     await page.waitForTimeout(800);
     await page.screenshot({ path: `${SHOTS}/proto-day-light-1440.png` });
   });
+});
+
+test.describe('real road times re-plan unedited days', () => {
+  test('a slow, longer router never leaves an automatic day late; the update is announced', async ({ page }) => {
+    test.setTimeout(150_000);
+    const rad = (d: number): number => (d * Math.PI) / 180;
+    const hav = (a: number[], b: number[]): number => {
+      const x = Math.sin(rad(b[1]! - a[1]!) / 2) ** 2 + Math.cos(rad(a[1]!)) * Math.cos(rad(b[1]!)) * Math.sin(rad(b[0]! - a[0]!) / 2) ** 2;
+      return 2 * 6371008.8 * Math.asin(Math.sqrt(x));
+    };
+    let tables = 0;
+    let lastTable = 0;
+    await page.route('https://routing.openstreetmap.de/**', async (route) => {
+      const url = route.request().url();
+      const cors = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
+      if (!url.includes('/table/')) return route.abort();
+      tables++;
+      await new Promise((r) => setTimeout(r, 1200)); // slow
+      lastTable = Date.now();
+      const foot = url.includes('routed-foot');
+      const p = url.split('/driving/')[1]!.split('?')[0]!.split(';').map((q) => q.split(',').map(Number));
+      const list = (k: string): number[] | undefined => new RegExp(`${k}=([\\d;]+)`).exec(url)?.[1]?.split(';').map(Number);
+      const src = list('sources') ?? p.map((_, i) => i);
+      const dst = list('destinations') ?? p.map((_, i) => i);
+      // much longer than the straight-line estimates: walking 0.5 m/s over 1.5x the distance, driving 2 m/s over 1.5x
+      const m = (i: number, j: number): number => (i === j ? 0 : hav(p[i]!, p[j]!) * 1.5);
+      return route.fulfill({
+        headers: cors,
+        body: JSON.stringify({
+          code: 'Ok',
+          distances: src.map((i) => dst.map((j) => m(i, j))),
+          durations: src.map((i) => dst.map((j) => m(i, j) / (foot ? 0.5 : 2))),
+        }),
+      });
+    });
+    const feats = Array.from({ length: 24 }, (_, i) => ({
+      name: `Spread Spot ${i + 1}`,
+      address: 'Test Sk., Fatih/İstanbul, Türkiye',
+      cc: 'TR',
+      lat: 40.97 + (i % 6) * 0.025,
+      lng: 28.85 + Math.floor(i / 6) * 0.04,
+    }));
+    await page.goto(QUIET);
+    await page.locator('#file').setInputFiles(syntheticTakeout(feats));
+    await expect(page.locator('#panel .card')).toBeVisible({ timeout: 20_000 });
+    await page.locator('.crow').filter({ hasText: /Türkiye|Turkey/ }).first().click();
+    await page.locator('.steps button', { hasText: 'Trip setup' }).click();
+    await expect(page.locator('#panel h1')).toHaveText('Shape the trip');
+    await page.locator('.steps button', { hasText: 'Plan' }).click();
+    await expect(days(page).first()).toBeVisible();
+    // wait until the router has been quiet for 5 s (every batch of real times has been applied)
+    await expect.poll(() => tables, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect.poll(() => Date.now() - lastTable, { timeout: 90_000, intervals: [1000] }).toBeGreaterThan(5000);
+    await expect(page.getByTestId('late-tag')).toHaveCount(0);
+    await expect(page.getByTestId('travel-live')).toContainText('Plan updated with real road times');
+  });
+});
+
+// Opt-in against the real public routers (LIVE=1, needs fixtures/Saved Places.json): no page.route anywhere.
+test('live: largest country, Setup, Plan: once the travel indicator leaves "estimated" no unlocked day is late', async ({ page }) => {
+  test.skip(!process.env.LIVE || !HAVE_FIXTURE, 'set LIVE=1 and provide fixtures/Saved Places.json');
+  test.setTimeout(420_000);
+  await page.goto(QUIET);
+  await page.locator('#file').setInputFiles(FIXTURE);
+  await expect(page.locator('#panel .card')).toBeVisible({ timeout: 30_000 });
+  await page.locator('.crow').first().click(); // the list is sorted by place count
+  await page.locator('.steps button', { hasText: 'Trip setup' }).click();
+  await expect(page.locator('#panel h1')).toHaveText('Shape the trip');
+  await expect(page.locator('#travel-note')).toHaveText(/real road times|partly estimated/, { timeout: 400_000 });
+  const indicator = await page.locator('#travel-note').innerText();
+  await page.locator('.steps button', { hasText: 'Plan' }).click();
+  await expect(days(page).first()).toBeVisible();
+  await page.waitForTimeout(5000);
+  const late = await page.getByTestId('late-tag').allInnerTexts();
+  // eslint-disable-next-line no-console
+  console.log(`[live replan] indicator "${indicator}"; late tags on the plan overview: ${JSON.stringify(late)}`);
+  expect(late).toEqual([]);
 });

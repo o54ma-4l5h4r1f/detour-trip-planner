@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Place } from '@detour/shared';
-import { useStore } from '../state/store';
 import { safeHttpUrl } from '../lib/safeUrl';
 import { usePlacePhoto } from '../services/photos';
+import { useLookupsAllowed } from '../services/lookupGate';
 import { CategoryIcon } from './CategoryIcon';
 
 /** Is the element near the viewport (or any scroll container of it)? Latches true: lookups happen once. */
@@ -34,7 +34,7 @@ export function PlaceThumb({ place, width = 120, title, children }: { place: Pla
   const ref = useRef<HTMLSpanElement>(null);
   const seen = useSeen(ref);
   // saved places only get photos while online lookups are on (an <img> contacts Wikimedia too)
-  const lookups = useStore((s) => s.lookups.on && !s.lookups.forcedOff);
+  const lookups = useLookupsAllowed();
   const photo = usePlacePhoto(place, width, seen && lookups);
   const [failed, setFailed] = useState<string | null>(null);
   const photoSrc = safeHttpUrl(photo?.url);

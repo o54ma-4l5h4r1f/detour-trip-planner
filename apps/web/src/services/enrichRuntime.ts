@@ -5,6 +5,7 @@ import { forcedOff } from '../state/lookupFlags';
 import { useStore, type State } from '../state/store';
 import { Enricher, type EnrichProvider } from './enrich';
 import { getPlaces } from './places';
+import { lookupsAllowed } from './lookupGate';
 import { nominatimDetails } from './nominatimDetails';
 
 /**
@@ -13,9 +14,8 @@ import { nominatimDetails } from './nominatimDetails';
  */
 export const enrichDisabled = forcedOff;
 
-/** Lookups may run: switched on, not forced off, and the notice was answered or is on screen (Explore). */
-export const lookupsActive = (s: Pick<State, 'lookups' | 'step'>): boolean =>
-  s.lookups.on && !s.lookups.forcedOff && (s.lookups.ack || s.step === 'explore');
+/** Lookups may run: the one gate (switch on, not forced off, notice answered with OK). */
+export const lookupsActive = (s: Pick<State, 'lookups'>): boolean => lookupsAllowed(s);
 
 const provider: EnrichProvider = {
   reverseDetails: (ref, signal) => nominatimDetails(ref, signal),
@@ -51,7 +51,7 @@ export function startEnrichment(): void {
   e.setEnabled(lookupsActive(useStore.getState()));
   let timer: ReturnType<typeof setTimeout> | undefined;
   useStore.subscribe((s, prev) => {
-    if (s.lookups !== prev.lookups || s.step !== prev.step) e.setEnabled(lookupsActive(s));
+    if (s.lookups !== prev.lookups) e.setEnabled(lookupsActive(s));
     if (Object.keys(prev.enrich).length > 0 && Object.keys(s.enrich).length === 0 && s.places !== prev.places) {
       e.stop(); // a new import / start over: forget everything in flight
       e.start();
